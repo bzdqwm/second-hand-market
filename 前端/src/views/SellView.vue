@@ -72,6 +72,9 @@ const aiLoading = ref(false)
 const aiResult = ref(null)
 // 当前类目是不是 AI 填的（用户自己点过类目就置 false，不再显示「已自动填」）
 const aiFilled = ref(false)
+// AI 服务当前不可用（后端按 Step 12 降级返回 data:null）
+// 和「还没识别」区分开：一个是故障，一个只是还没到时候
+const aiDown = ref(false)
 
 let aiTimer = null
 // 请求序号：只认最后一次响应，防止先发的慢请求覆盖后发的快请求
@@ -88,6 +91,7 @@ watch(
       aiResult.value = null
       aiFilled.value = false
       aiLoading.value = false
+      aiDown.value = false
       aiSeq++ // 让飞行中的请求作废
       return
     }
@@ -114,6 +118,15 @@ async function runRecognize(title) {
     const res = await recognizeCategory({ title, topK: 3 })
     if (seq !== aiSeq) return // 已经有更新的请求了，这个结果丢掉
 
+    // 后端降级：AI 不可用时返回 data:null（仍是 HTTP 200，不弹错误框）
+    if (!res) {
+      aiResult.value = null
+      aiFilled.value = false
+      aiDown.value = true
+      return
+    }
+
+    aiDown.value = false
     aiResult.value = res
 
     // 只有 matched 才自动填；不达标就只把候选摆出来让用户点
@@ -263,6 +276,11 @@ function handleReset() {
                   {{ c.path }} · {{ scorePct(c.score) }}
                 </el-tag>
               </div>
+            </template>
+
+            <!-- AI 服务不可用：一句话说明，不打断发布 -->
+            <template v-else-if="aiDown">
+              <span class="ai-text ai-text--muted">AI 暂时不可用，手动选一下类目就好，不影响发布</span>
             </template>
 
             <!-- 初始态 -->
@@ -461,6 +479,11 @@ function handleReset() {
   display: block;
   margin-top: 4px;
   font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* AI 不可用：比正常提示更淡，不抢注意力 */
+.ai-text--muted {
   color: var(--text-muted);
 }
 

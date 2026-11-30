@@ -33,11 +33,20 @@ public class AiCallLog {
     /** 消耗 token 数 */
     private Integer tokens;
 
+    /** 调用结果：OK / FAIL / TIMEOUT（分不清成败就统计不出失败率和降级率） */
+    private String status;
+
+    /** 重试次数：0 表示一次成功 */
+    private Integer retryCount;
+
     /** 问答是否有依据：1 有 / 0 无 */
     private Integer grounded;
 
     /** 用户是否采纳：1 是 / 0 否 */
     private Integer accepted;
+
+    /** 失败原因，成功时为 null */
+    private String errorMsg;
 
     /** 调用时间 */
     private LocalDateTime createTime;

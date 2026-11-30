@@ -3,6 +3,7 @@ package com.yjx.market.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.yjx.market.common.exception.AiUnavailableException;
 import com.yjx.market.common.exception.BusinessException;
 import com.yjx.market.common.oss.OssTemplate;
 import com.yjx.market.common.result.ResultCode;
@@ -85,6 +86,10 @@ public class ItemServiceImpl implements ItemService {
         AuditResult result;
         try {
             result = aiAuditClient.moderate(item.getId(), item.getTitle(), item.getDescription());
+        } catch (AiUnavailableException e) {
+            // 预期内的降级：AI 不可用 → 转人工。记 warn，别用 error 污染告警
+            log.warn("机审服务不可用，已转人工复核：itemId={}, err={}", item.getId(), e.getMessage());
+            result = AuditResult.high("机审服务不可用，已转人工复核");
         } catch (Exception e) {
             log.error("机审调用失败，按高风险转人工：itemId={}", item.getId(), e);
             result = AuditResult.high("机审服务异常，已转人工复核");

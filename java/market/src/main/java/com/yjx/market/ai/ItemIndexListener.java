@@ -1,4 +1,4 @@
-package com.yjx.market.service.ai;
+package com.yjx.market.ai;
 
 import com.yjx.market.common.event.ItemOnSaleEvent;
 import lombok.RequiredArgsConstructor;
