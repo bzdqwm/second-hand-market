@@ -45,3 +45,12 @@ MODEL_CACHE_DIR = os.getenv("MARKET_MODEL_CACHE", "")
 WARMUP_ON_START = os.getenv("MARKET_WARMUP", "1") == "1"
 
 DATA_DIR = os.path.join(BASE_DIR, "app", "data")
+
+# ---- LLM（Step 14 审核判定用）----
+# DeepSeek 走 OpenAI 兼容协议，所以用 langchain-openai 就能接，不用单独的 SDK
+# 没配 key 时审核链路不崩：第③层降级成「规则兜底」，见 services/moderate.py
+LLM_API_KEY = os.getenv("DEEPSEEK_API_KEY", "").strip()
+LLM_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
+LLM_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
+LLM_TIMEOUT = int(os.getenv("MARKET_LLM_TIMEOUT", "30"))
+LLM_MAX_RETRY = int(os.getenv("MARKET_LLM_RETRY", "1"))

@@ -53,3 +53,11 @@ jieba==0.42.1
 # ---- 拼音（Step 13 黑名单变形匹配用）----
 # 词表词自动生成全拼/首字母变体，用来命中「直接打拼音」的规避写法
 pypinyin==0.55.0
+
+# ---- LLM（Step 14 审核判定用）----
+# DeepSeek 走 OpenAI 兼容协议，用 langchain-openai 接，不需要单独的 DeepSeek SDK
+# 没配 DEEPSEEK_API_KEY 时第③层自动降级，不影响服务启动
+langchain==1.5.2
+langchain-core==1.8.5
+langchain-openai==1.8.5
+openai==3.62.0
