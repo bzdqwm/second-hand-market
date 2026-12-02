@@ -17,8 +17,10 @@ from fastapi import FastAPI
 
 from app.core import db, embedding
 from app.core.config import WARMUP_ON_START
+from app.routers import blacklist as blacklist_router
 from app.routers import category as category_router
 from app.routers import index as index_router
+from app.routers import rule as rule_router
 
 logging.basicConfig(
     level=logging.INFO,
@@ -39,6 +41,11 @@ async def lifespan(app: FastAPI):
     if WARMUP_ON_START:
         await embedding.warmup()
 
+    # ③ 黑名单词表：启动就加载。文件写坏了要在这里炸，别等第一个请求
+    from app.services import blacklist as blacklist_service
+
+    log.info("黑名单词表：%s", blacklist_service.stats())
+
     log.info("AI 服务就绪：PG 连接池 + embedding 模型")
     yield
 
@@ -51,6 +58,8 @@ app = FastAPI(title="Market AI Service", lifespan=lifespan)
 
 app.include_router(index_router.router)
 app.include_router(category_router.router)
+app.include_router(rule_router.router)
+app.include_router(blacklist_router.router)
 
 
 @app.get("/health")

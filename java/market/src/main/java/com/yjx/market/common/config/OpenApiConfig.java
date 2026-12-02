@@ -18,6 +18,6 @@ public class OpenApiConfig {
                 .title("二手交易平台 API")
                 .description("Spring Boot + Vue3 + FastAPI 三端项目")
                 .version("v0.1")
-                .contact(new Contact().name("曾煜东")));
+                .contact(new Contact().name("二手交易平台")));
     }
 }

@@ -64,6 +64,20 @@ desktop.ini
 logs/
 # PyTorch 运行时缓存（会生成在当前工作目录）
 torchinductor_*/
+# torch 编译缓存（config.py 里指到这里，避免在工作目录生成带用户名的 torchinductor_xxx）
+.torch_cache/
+# jieba 首次分词时在工作目录生成的词典缓存（约 5MB，可重建）
+jieba.cache
+
+# ============================================
+# 审核语料：含违禁品清单与规避写法，只留本地，不进仓库
+#   规则原文可以公开，但 examples（规避写法）和黑名单词表合起来是「怎么绕过审核」的说明书
+#   换机器要跑审核功能，自己准备这几份文件（见 readme\新会话交接.md）
+# ============================================
+python/app/data/rules.jsonl
+python/app/data/blacklist.jsonl
+python/data/rules/
+python/data/src/
 
 # pip 中断安装留下的临时目录
 pip-unpack-*/

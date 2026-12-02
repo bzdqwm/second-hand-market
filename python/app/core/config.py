@@ -9,6 +9,10 @@ import os
 # 项目根目录（这个文件在 app/common/ 下，往上三层就是 python/）
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# torch 的编译缓存默认建在当前目录，目录名是 torchinductor_<Windows 用户名>，
+# 换台机器、提交代码都容易把用户名带出去。这里指到项目内固定目录（已 .gitignore）。
+os.environ.setdefault("TORCHINDUCTOR_CACHE_DIR", os.path.join(BASE_DIR, ".torch_cache"))
+
 # PostgreSQL（向量库）连接串
 #   host=127.0.0.1 是因为容器把 5432 映射到了宿主机
 PG_DSN = os.getenv(

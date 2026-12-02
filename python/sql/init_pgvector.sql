@@ -38,22 +38,61 @@ CREATE INDEX IF NOT EXISTS idx_item_vec_embedding
     WITH (m = 16, ef_construction = 64);
 
 -- ------------------------------------------------------------
--- rule_vec：审核规则向量
---   Step 13「规则库 + 规则检索」和 Step 14 内容审核直接用
---   现在建好，省得到时候再改表结构
+-- rule：审核规则主表（Step 13）
+--   全文原样存，一个字都不切；一条规则 = 一行
+--   向量在 rule_vec 里，靠 rule_id 关联
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS rule (
+    rule_id       VARCHAR(64)  PRIMARY KEY,
+    title         TEXT         NOT NULL,              -- 规则名，如「管制刀具」
+    category      VARCHAR(64)  NOT NULL,              -- 规则大类（粗分类）
+    category_name TEXT,                               -- 大类全称，用于前端展示
+    level         VARCHAR(16)  NOT NULL DEFAULT 'FORBIDDEN',  -- FORBIDDEN 禁售 / RESTRICTED 限售
+    condition     TEXT         NOT NULL,              -- 判定条件：什么算违规
+    examples      JSONB        NOT NULL DEFAULT '[]', -- 典型表述（真实口吻），用于展示与向量化
+    exempt        TEXT,                               -- 豁免情形：命中后仍可放行的例外
+    action        TEXT,                               -- 处置动作
+    source        TEXT,                               -- 出处，审核理由要能指向依据
+    rule_ver      VARCHAR(20)  NOT NULL DEFAULT 'v1',
+    update_time   TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+
+COMMENT ON TABLE  rule           IS '审核规则主表，全文不切分，Step 13 灌入';
+COMMENT ON COLUMN rule.exempt    IS '豁免情形，只进 prompt，不参与向量计算';
+COMMENT ON COLUMN rule.rule_ver  IS '规则库版本，审核记录回溯用';
+
+-- ------------------------------------------------------------
+-- rule_vec：审核规则向量 + 关键词索引（双路召回）
+--   一行 = 一条规则，只存 rule_id + 向量 + 分词文本，正文在 rule 表
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS rule_vec (
-    rule_id     VARCHAR(64)   PRIMARY KEY,          -- 规则编号，如 R012
-    title       TEXT          NOT NULL,             -- 规则名，如「管制刀具」
-    content     TEXT          NOT NULL,             -- 规则正文（送 embedding 的原文）
+    rule_id     VARCHAR(64)   PRIMARY KEY,          -- 外键 -> rule.rule_id
+    title       TEXT          NOT NULL,             -- 冗余一份标题，方便排查
+    content     TEXT          NOT NULL,             -- 送 embedding 的原文（embed_text）
     embedding   VECTOR(1024)  NOT NULL,
+    kw_text     TEXT          NOT NULL DEFAULT '',  -- jieba 分词后空格拼接，供 tsvector 用
+    tsv         TSVECTOR,                           -- 关键词路召回用
+    category    VARCHAR(64),
+    level       VARCHAR(16),
     rule_ver    VARCHAR(20)   NOT NULL DEFAULT 'v1',-- 规则库版本，对应 audit_record.rule_ver
     update_time TIMESTAMPTZ   NOT NULL DEFAULT now()
 );
 
-COMMENT ON TABLE  rule_vec        IS '审核规则语义向量，Step 13 灌入';
+COMMENT ON TABLE  rule_vec        IS '审核规则语义向量 + 关键词索引，Step 13 灌入';
+COMMENT ON COLUMN rule_vec.kw_text IS 'jieba 分词结果，空格分隔；PG 的 simple 配置不做中文分词，必须自己先分好';
 COMMENT ON COLUMN rule_vec.rule_ver IS '规则库版本，审核记录里回溯用的是哪一版规则';
+
+-- Step 10 时 rule_vec 已经建过（只有 6 列），这里补 Step 13 要用的列。
+-- 用 ADD COLUMN IF NOT EXISTS 保证脚本可重复执行（新库、老库都能跑）。
+ALTER TABLE rule_vec ADD COLUMN IF NOT EXISTS kw_text  TEXT NOT NULL DEFAULT '';
+ALTER TABLE rule_vec ADD COLUMN IF NOT EXISTS tsv      TSVECTOR;
+ALTER TABLE rule_vec ADD COLUMN IF NOT EXISTS category VARCHAR(64);
+ALTER TABLE rule_vec ADD COLUMN IF NOT EXISTS level    VARCHAR(16);
 
 CREATE INDEX IF NOT EXISTS idx_rule_vec_embedding
     ON rule_vec USING hnsw (embedding vector_cosine_ops)
     WITH (m = 16, ef_construction = 64);
+
+-- 关键词路：GIN 索引让 @@ 查询走倒排，而不是全表扫
+CREATE INDEX IF NOT EXISTS idx_rule_vec_tsv
+    ON rule_vec USING gin (tsv);
