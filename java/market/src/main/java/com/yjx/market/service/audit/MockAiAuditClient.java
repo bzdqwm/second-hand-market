@@ -6,12 +6,14 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
- * 机审假实现：固定 LOW，用来先把「审核 → 上架」这条链路跑通。
- * Step 14 写 HttpAiAuditClient 后，把配置 audit.mode 改成 http 即可切换。
+ * 机审假实现：固定 LOW，用来把「审核 → 上架」这条链路跑通。
+ * <p>
+ * 切到真实审核：把 {@code ai.audit.mode} 改成 {@code http}（注意是 ai.audit，
+ * application.yaml 里 audit 缩进在 ai: 下面，写成 audit.mode 会读不到、一直走 Mock）。
  */
 @Slf4j
 @Component
-@ConditionalOnProperty(prefix = "audit", name = "mode", havingValue = "mock", matchIfMissing = true)
+@ConditionalOnProperty(prefix = "ai.audit", name = "mode", havingValue = "mock", matchIfMissing = true)
 public class MockAiAuditClient implements AiAuditClient {
 
     /** 联调开关：改成 true，所有商品都会被判高风险进人工队列 */

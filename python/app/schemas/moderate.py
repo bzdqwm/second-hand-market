@@ -36,6 +36,7 @@ class ModerateResponse(BaseModel):
 
     # ---- 附加信息（排查 / 审核台）----
     layer: str = ""                     # blacklist / llm / llm-fallback / rule-fallback
+    rule_version: str = ""              # 本次判定依据的规则库版本，审核记录要落库
     hits: list[RuleBrief] = Field(default_factory=list)
     took_ms: int = 0
 

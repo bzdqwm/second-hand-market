@@ -161,7 +161,9 @@ async def search_keyword(kw_text: str, k: int) -> list[tuple]:
 async def fetch_rules(rule_ids: list[str]) -> dict[str, tuple]:
     """按 rule_id 批量取规则原文（含豁免）。
 
-    返回 {rule_id: (title, category, level, condition, examples, exempt, action, source)}
+    返回 {rule_id: (title, category, level, condition, examples, exempt, action, source, rule_ver)}
+
+    rule_ver 一起取：审核记录要落「这一判决用的是哪一版规则」，将来规则改了才能回溯。
     """
     if not rule_ids:
         return {}
@@ -169,7 +171,7 @@ async def fetch_rules(rule_ids: list[str]) -> dict[str, tuple]:
         cur = await conn.execute(
             """
             SELECT rule_id, title, category, level, condition, examples,
-                   exempt, action, source
+                   exempt, action, source, rule_ver
             FROM rule
             WHERE rule_id = ANY(%s)
             """,

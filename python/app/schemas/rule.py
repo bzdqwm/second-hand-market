@@ -36,6 +36,7 @@ class RuleHit(BaseModel):
     exempt: str | None = None
     action: str | None = None
     source: str | None = None
+    rule_ver: str = "v1"              # 规则库版本，审核记录回溯用
     score: float = 0.0                # RRF 融合分，越大越靠前
     by: str = ""                      # vector / keyword / both，便于排查哪一路召回的
     vec_rank: int | None = None

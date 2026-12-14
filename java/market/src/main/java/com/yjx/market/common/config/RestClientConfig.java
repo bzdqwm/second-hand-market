@@ -12,12 +12,15 @@ import java.time.Duration;
 /**
  * Java 调 Python 的 HTTP 客户端。
  * <p>
- * 两个 bean，按「调用方在不在等」区分：
+ * 三个 bean，按「调用方在不在等 / 要等多久」区分：
  * <ul>
- *   <li>{@code pythonRestClient}（读 3s）：用户链路 —— 类目识别、机审，用户盯着屏幕等结果</li>
+ *   <li>{@code pythonRestClient}（读 3s）：用户链路 —— 类目识别，用户盯着屏幕等结果</li>
+ *   <li>{@code pythonAuditRestClient}（读 15s）：机审 —— 要等大模型返回，3s 根本不够</li>
  *   <li>{@code pythonBatchRestClient}（读 60s）：后台链路 —— 向量索引，全量重建可能要几十秒</li>
  * </ul>
  * 只用一个 3s 的话，全量索引必超时；只用一个 60s 的话，Python 卡住会把用户请求线程占 1 分钟。
+ * 机审单独给 15s：大模型判定 1~5s，加上 Python 侧的重试，留 15s 余量；
+ * 再长就没意义了——用户发布商品时等 15 秒已经很难受，超时转人工反而更快。
  */
 @Configuration
 public class RestClientConfig {
@@ -29,6 +32,12 @@ public class RestClientConfig {
     @Bean
     public RestClient pythonRestClient() {
         return build(Duration.ofSeconds(3));
+    }
+
+    /** 机审链路的 RestClient（读超时 15 秒）：要等大模型，但也不能无限等 */
+    @Bean
+    public RestClient pythonAuditRestClient() {
+        return build(Duration.ofSeconds(15));
     }
 
     /** 后台批量链路的 RestClient（读超时 60 秒） */

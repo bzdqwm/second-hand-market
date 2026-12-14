@@ -1,6 +1,6 @@
 server:
-  # 8080 被 Steam 占用，改用 8081
-  port: 8081
+  # 8080 被 Steam 占用，8081 被 exp3 的 Tomcat 占用，改用 8082
+  port: 8082
 
 spring:
   application:
@@ -62,11 +62,14 @@ ai:
 
   # ============================================================
   # 内容审核
+  # 注意：这段缩进在 ai: 下面，所以属性全名是 ai.audit.mode，
+  #       Java 侧 @ConditionalOnProperty 的前缀必须写 ai.audit（写 audit 会读不到）
   # mock：Java 侧假实现，固定 LOW（Step 9 用这个）
-  # http：调 Python /ai/moderate（Step 14 实现后切换）
+  # http：调 Python /ai/moderate（Step 14：黑名单 → 规则检索 → LLM → 裁决）
+  # 切到 http 后，Python 没起 / 超时都会自动转人工，不会放行
   # ============================================================
   audit:
-    mode: mock
+    mode: http
 
 jwt:
   # 签名密钥：HS256 要求至少 32 字节（256 bit），短了 jjwt 直接抛 WeakKeyException

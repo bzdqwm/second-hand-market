@@ -216,7 +216,7 @@ async def search(text: str, per_way_k: int = 5) -> RuleSearchResult:
         d = details.get(rid)
         if not d:
             continue
-        title, category, level, condition, examples, exempt, action, source = d
+        title, category, level, condition, examples, exempt, action, source, rule_ver = d
         hits.append(RuleHit(
             rule_id=rid,
             title=title,
@@ -227,6 +227,7 @@ async def search(text: str, per_way_k: int = 5) -> RuleSearchResult:
             exempt=exempt,
             action=action,
             source=source,
+            rule_ver=rule_ver,
             score=round(score, 6),
             by="both" if (rid in vec_rank and rid in kw_rank) else ("vector" if rid in vec_rank else "keyword"),
             vec_rank=vec_rank.get(rid),

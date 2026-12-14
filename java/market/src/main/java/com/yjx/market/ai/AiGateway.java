@@ -37,17 +37,20 @@ public class AiGateway {
     private static final int ERROR_MSG_MAX = 500;
 
     private final RestClient userClient;
+    private final RestClient auditClient;
     private final RestClient batchClient;
     private final AiCallLogMapper aiCallLogMapper;
 
     /**
-     * 显式构造器 + @Qualifier：容器里有两个 RestClient bean，
+     * 显式构造器 + @Qualifier：容器里有三个 RestClient bean，
      * 不点名的话 Spring 不知道注入哪个（会直接启动失败）。
      */
     public AiGateway(@Qualifier("pythonRestClient") RestClient userClient,
+                     @Qualifier("pythonAuditRestClient") RestClient auditClient,
                      @Qualifier("pythonBatchRestClient") RestClient batchClient,
                      AiCallLogMapper aiCallLogMapper) {
         this.userClient = userClient;
+        this.auditClient = auditClient;
         this.batchClient = batchClient;
         this.aiCallLogMapper = aiCallLogMapper;
     }
@@ -56,18 +59,29 @@ public class AiGateway {
      * 用户链路上的调用（3s 超时）。用户在等结果，超时就该早点告诉他。
      */
     public <T> T post(AiCallType type, Long itemId, String path, Object body, Class<T> responseType) {
-        return doPost(type, itemId, path, body, responseType, userClient);
+        return doPost(type, itemId, path, body, responseType, userClient, MAX_RETRY);
+    }
+
+    /**
+     * 机审链路的调用（15s 超时，<b>不重试</b>）。
+     * <p>
+     * 为什么单独一个：机审要等大模型判定 1~5 秒，3 秒的客户端撑不住。
+     * 为什么不重试：Python 侧对 LLM 已经重试过一轮了，Java 再重试就是叠加等待；
+     * 机审失败的直接后果是「转人工」，多等 15 秒没有任何收益。
+     */
+    public <T> T postAudit(AiCallType type, Long itemId, String path, Object body, Class<T> responseType) {
+        return doPost(type, itemId, path, body, responseType, auditClient, 0);
     }
 
     /**
      * 后台链路上的调用（60s 超时）。没有人等，别为了 3s 的超时把全量索引切死。
      */
     public <T> T postSlow(AiCallType type, Long itemId, String path, Object body, Class<T> responseType) {
-        return doPost(type, itemId, path, body, responseType, batchClient);
+        return doPost(type, itemId, path, body, responseType, batchClient, MAX_RETRY);
     }
 
     private <T> T doPost(AiCallType type, Long itemId, String path,
-                         Object body, Class<T> responseType, RestClient client) {
+                         Object body, Class<T> responseType, RestClient client, int maxRetry) {
         long start = System.currentTimeMillis();
         int attempt = 0;
         Exception last = null;
@@ -88,13 +102,13 @@ public class AiGateway {
                 // 4xx：参数不合法 / 路径写错，重试没有意义
                 last = e;
                 boolean clientError = e.getStatusCode().value() < 500;
-                if (clientError || attempt >= MAX_RETRY) {
+                if (clientError || attempt >= maxRetry) {
                     break;
                 }
             } catch (Exception e) {
                 // 连不上、超时、JSON 解析失败……
                 last = e;
-                if (attempt >= MAX_RETRY) {
+                if (attempt >= maxRetry) {
                     break;
                 }
             }

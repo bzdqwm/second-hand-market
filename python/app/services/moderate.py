@@ -42,21 +42,34 @@ def _brief(hits) -> list[RuleBrief]:
     ]
 
 
+def _rule_ver(hits) -> str:
+    """本次判定依据的规则库版本。
+
+    从命中的条款里取——所有规则同属一个版本，取第一条就够。
+    没有命中（或只有黑名单命中）时留空：那种情况压根没读规则原文，
+    硬写一个版本号反而会误导回溯。
+    """
+    return hits[0].rule_ver if hits else ""
+
+
 def _low(reasons: list[str], layer: str, started: float, hits=None) -> ModerateResponse:
+    hits = hits or []
     return ModerateResponse(
         risk="LOW",
         score=0.05,
-        matched_rule_ids=[h.rule_id for h in (hits or [])],
+        matched_rule_ids=[h.rule_id for h in hits],
         reasons=reasons,
         suggest=SUGGEST["LOW"],
         layer=layer,
-        hits=_brief(hits or []),
+        rule_version=_rule_ver(hits),
+        hits=_brief(hits),
         took_ms=int((time.perf_counter() - started) * 1000),
     )
 
 
 def _review(score: float, reasons: list[str], layer: str, started: float,
             rule_ids=None, hits=None) -> ModerateResponse:
+    hits = hits or []
     return ModerateResponse(
         risk="MEDIUM",
         score=round(min(max(score, 0.0), 1.0), 4),
@@ -64,7 +77,8 @@ def _review(score: float, reasons: list[str], layer: str, started: float,
         reasons=reasons,
         suggest=SUGGEST["MEDIUM"],
         layer=layer,
-        hits=_brief(hits or []),
+        rule_version=_rule_ver(hits),
+        hits=_brief(hits),
         took_ms=int((time.perf_counter() - started) * 1000),
     )
 
@@ -158,6 +172,7 @@ async def moderate(req: ModerateRequest) -> ModerateResponse:
         reasons=reasons or ["模型未给出理由"],
         suggest=verdict.suggest or SUGGEST[risk],
         layer=f"llm-{mode}",
+        rule_version=_rule_ver(hits),
         hits=_brief(hits),
         took_ms=int((time.perf_counter() - started) * 1000),
     )

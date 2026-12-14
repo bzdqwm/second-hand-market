@@ -225,8 +225,23 @@ onMounted(loadList)
             </el-tag>
             <span class="score">风险分 {{ machine.score === null ? '—' : machine.score }}</span>
           </div>
-          <p class="reason">{{ machine.reason || '（机审未给出说明）' }}</p>
-          <div class="line"><span>机审结论</span><b>{{ machine.machineResult || '—' }}</b></div>
+
+          <!-- 拦截原因：说清「因为哪条规则」，别只甩一个 REJECT 让人猜 -->
+          <div v-if="machine.machineResult === 'REJECT'" class="verdict-banner blocked">
+            <span class="banner-label">已拦截</span>
+            <p class="banner-text">{{ machine.reason || '机审判定不合规' }}</p>
+          </div>
+          <div v-else class="verdict-banner passed">
+            <span class="banner-label">自动通过</span>
+            <p class="banner-text">{{ machine.reason || '机审未发现违规内容' }}</p>
+          </div>
+
+          <div v-if="machine.matchedRuleIds" class="line">
+            <span>命中条款</span><b>{{ machine.matchedRuleIds }}</b>
+          </div>
+          <div v-if="machine.ruleVer" class="line">
+            <span>规则版本</span><b>{{ machine.ruleVer }}</b>
+          </div>
           <div class="line"><span>机审时间</span><b>{{ machine.createTime }}</b></div>
         </template>
 
@@ -477,15 +492,57 @@ onMounted(loadList)
   color: var(--text-muted);
 }
 
-.reason {
+/* 拦截 / 通过横幅：一眼看出「因为哪条规则被拦」，而不是甩一个 REJECT */
+.verdict-banner {
   margin: var(--space-sm) 0;
-  padding: 10px;
+  padding: 10px 12px;
   border-radius: var(--radius-xs);
-  background: var(--bg-page);
-  font-size: 13px;
+  border-left: 3px solid transparent;
+}
+
+.verdict-banner.blocked {
+  background: #fef2f2;
+  border-left-color: #dc2626;
+}
+
+.verdict-banner.passed {
+  background: #f0fdf4;
+  border-left-color: #16a34a;
+}
+
+.banner-label {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 3px;
+  margin-bottom: 4px;
+}
+
+.blocked .banner-label {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.passed .banner-label {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.banner-text {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
   line-height: 1.6;
-  color: var(--text-body);
   word-break: break-word;
+}
+
+.blocked .banner-text {
+  color: #991b1b;
+}
+
+.passed .banner-text {
+  color: #166534;
 }
 
 .line {

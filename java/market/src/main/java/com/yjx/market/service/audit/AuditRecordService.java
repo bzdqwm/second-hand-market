@@ -31,8 +31,10 @@ public class AuditRecordService {
      * 写一条机审记录。
      * <p>
      * 机审只填 machine_result，result 留 null —— 那是最终结论，
-     * 要等人工审核（或 Step 14 的自动判定）才有。
-     * matched_rule_ids / rule_ver 故意不填：规则库在 Step 13 才建。
+     * 要等人工审核才有。
+     * <p>
+     * matched_rule_ids / rule_ver 从 Step 14 起正式填上：光记「高风险」没法回溯，
+     * 得能说清「因为哪条规则、用的哪一版规则库判的」。低风险没命中条款时两者为 null。
      */
     public void saveMachine(Long itemId, AuditResult result) {
         AuditRecord record = new AuditRecord();
@@ -43,14 +45,15 @@ public class AuditRecordService {
         record.setRisk(result.risk().name());
         record.setScore(result.score());
         record.setReason(result.reason());
-        record.setMatchedRuleIds(null);
-        record.setRuleVer(null);
+        record.setMatchedRuleIds(result.matchedRuleIdsAsText());
+        record.setRuleVer(result.ruleVersion());
         record.setOperatorId(null);
         record.setCreateTime(LocalDateTime.now());
 
         auditRecordMapper.insert(record);
-        log.info("机审记录已落库：itemId={}, risk={}, machineResult={}",
-                itemId, record.getRisk(), record.getMachineResult());
+        log.info("机审记录已落库：itemId={}, risk={}, machineResult={}, 命中条款={}, 规则版本={}",
+                itemId, record.getRisk(), record.getMachineResult(),
+                record.getMatchedRuleIds(), record.getRuleVer());
     }
 
     /**

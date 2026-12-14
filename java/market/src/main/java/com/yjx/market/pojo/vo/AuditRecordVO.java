@@ -30,6 +30,12 @@ public class AuditRecordVO {
 
     private String reason;
 
+    /** 命中的条款 ID，逗号分隔（低风险没命中条款时为 null） */
+    private String matchedRuleIds;
+
+    /** 判定依据的规则库版本（Step 14 起落库，老记录为 null） */
+    private String ruleVer;
+
     /** 人工操作人（机审为 null） */
     private Long operatorId;
 

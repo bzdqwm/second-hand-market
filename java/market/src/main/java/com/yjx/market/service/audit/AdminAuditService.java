@@ -224,6 +224,8 @@ public class AdminAuditService {
         vo.setRisk(record.getRisk());
         vo.setScore(record.getScore());
         vo.setReason(record.getReason());
+        vo.setMatchedRuleIds(record.getMatchedRuleIds());
+        vo.setRuleVer(record.getRuleVer());
         vo.setOperatorId(record.getOperatorId());
         vo.setCreateTime(record.getCreateTime());
         return vo;
