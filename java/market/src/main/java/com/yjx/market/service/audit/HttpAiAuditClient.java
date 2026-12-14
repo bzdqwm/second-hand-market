@@ -40,6 +40,12 @@ public class HttpAiAuditClient implements AiAuditClient {
 
     private final AiGateway aiGateway;
 
+    /** 启动时明确宣告一次：日志里能一眼看出用的是真实审核，不是 Mock */
+    @jakarta.annotation.PostConstruct
+    void init() {
+        log.info("【机审】真实实现已启用：调 Python {}（ai.audit.mode=http）", MODERATE_PATH);
+    }
+
     @Override
     public AuditResult moderate(Long itemId, String title, String description) {
         try {
