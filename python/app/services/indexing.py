@@ -41,7 +41,7 @@ async def index_items(items: list[ItemDoc]) -> int:
         vectors = await encode(texts)
 
         rows = [
-            (d.itemId, text, vector)
+            (d.itemId, text, vector, d.price, d.status, d.categoryId)
             for d, text, vector in zip(chunk, texts, vectors)
             if text.strip()          # 标题描述全空的不入库
         ]
@@ -76,5 +76,12 @@ async def index_rules(rules: list[RuleDoc]) -> int:
 
 
 async def counts() -> tuple[int, int]:
-    """两张表当前条数，给返回体和验收用（跑两次条数不变）。"""
-    return await item_dao.count(), await rule_dao.count()
+    """两张表当前条数，给返回体和验收用（跑两次条数不变）。
+
+    注意 rule_dao.count() 返回的是 (rule 主表条数, rule_vec 向量表条数) 二元组，
+    这里要的是向量表那条——之前直接把整个元组塞进 IndexResult，导致 /ai/index
+    写完数据后必然 500（数据其实写成功了，只是响应组装不出来）。
+    """
+    item_count = await item_dao.count()
+    _, rule_vec_count = await rule_dao.count()
+    return item_count, rule_vec_count

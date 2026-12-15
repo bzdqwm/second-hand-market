@@ -94,9 +94,14 @@ async def search_vector(vector: list[float], k: int, min_sim: float) -> list[tup
 
     返回每一项：(rule_id, distance, similarity)
 
-    相似度 = 1 - 余弦距离。太不像的直接丢掉（min_sim），
-    否则会给 LLM 塞一堆「勉强相关」的规则，反而干扰判断。
+    第一级阈值写在 SQL 的 WHERE 里（`距离 <= 1 - min_sim`），不是查回来再过滤。
+    这个顺序很关键：
+      - 先过滤再 LIMIT：拿到手的 k 条一定都合格，k 是真实条数；
+      - 先 LIMIT 再过滤：可能取回 10 条、筛完只剩 6 条，白占了名额，
+        后面第 11、12 条本来合格却没机会进来。
+    而且写成 `embedding <=> q <= x` 才能让 HNSW 索引生效。
     """
+    max_distance = 1 - min_sim
     async with db.pool.connection() as conn:
         cur = await conn.execute(
             """
@@ -104,13 +109,13 @@ async def search_vector(vector: list[float], k: int, min_sim: float) -> list[tup
                    embedding <=> %s::vector        AS distance,
                    1 - (embedding <=> %s::vector)  AS similarity
             FROM rule_vec
+            WHERE embedding <=> %s::vector <= %s
             ORDER BY embedding <=> %s::vector
             LIMIT %s
             """,
-            (vector, vector, vector, k),
+            (vector, vector, vector, max_distance, vector, k),
         )
-        rows = await cur.fetchall()
-    return [r for r in rows if float(r[2]) >= min_sim]
+        return await cur.fetchall()
 
 
 async def search_keyword(kw_text: str, k: int) -> list[tuple]:

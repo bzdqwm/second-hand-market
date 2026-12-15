@@ -16,17 +16,32 @@ CREATE EXTENSION IF NOT EXISTS vector;
 -- ------------------------------------------------------------
 -- item_vec：商品向量
 --   找货 / 智能估价 / 智能问答 的检索源
+--
+-- 为什么价格和状态也冗余在这里：
+--   Python 不碰 MySQL 业务库（规格表定的），而参考价要按价格统计。
+--   索引商品时 Java 把 price/status 一起推过来，检索完就能直接算分位数，
+--   不用再回查 MySQL。代价是商品改价后要重灌这条索引才会更新。
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS item_vec (
     item_id     BIGINT        PRIMARY KEY,          -- 对应 MySQL item.id
     content     TEXT          NOT NULL,             -- 拼起来送去 embedding 的原文，便于排查
     embedding   VECTOR(1024)  NOT NULL,             -- bge-m3 输出，1024 维
+    price       NUMERIC(10,2),                      -- 标价（Step 15 参考价用）
+    status      VARCHAR(20),                        -- 商品状态 ON_SALE/SOLD…（Step 15 三级兜底用）
+    category_id BIGINT,                             -- 类目 ID，参考价按类目收窄
     update_time TIMESTAMPTZ   NOT NULL DEFAULT now()
 );
+
+-- 老库补列（Step 15 新增）。ADD COLUMN IF NOT EXISTS 保证脚本可重复执行。
+ALTER TABLE item_vec ADD COLUMN IF NOT EXISTS price       NUMERIC(10,2);
+ALTER TABLE item_vec ADD COLUMN IF NOT EXISTS status      VARCHAR(20);
+ALTER TABLE item_vec ADD COLUMN IF NOT EXISTS category_id BIGINT;
 
 COMMENT ON TABLE  item_vec           IS '商品语义向量，来源 MySQL item.title + description';
 COMMENT ON COLUMN item_vec.content   IS 'embedding 的输入原文，重灌时不用回查 MySQL';
 COMMENT ON COLUMN item_vec.embedding IS 'bge-m3 向量，1024 维';
+COMMENT ON COLUMN item_vec.price     IS '标价冗余：Python 不连 MySQL，参考价要靠它统计';
+COMMENT ON COLUMN item_vec.status    IS '状态冗余：三级兜底先取 SOLD 再取 ON_SALE';
 
 -- HNSW 索引：近似最近邻搜索
 --   m                每个节点的最大连接数，越大越准越占内存（16 是常用默认）
@@ -36,6 +51,10 @@ COMMENT ON COLUMN item_vec.embedding IS 'bge-m3 向量，1024 维';
 CREATE INDEX IF NOT EXISTS idx_item_vec_embedding
     ON item_vec USING hnsw (embedding vector_cosine_ops)
     WITH (m = 16, ef_construction = 64);
+
+-- 参考价按类目过滤时要走索引，不然每次都是全表扫
+CREATE INDEX IF NOT EXISTS idx_item_vec_category
+    ON item_vec (category_id);
 
 -- ------------------------------------------------------------
 -- rule：审核规则主表（Step 13）

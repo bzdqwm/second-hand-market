@@ -20,6 +20,7 @@ from app.core.config import DATA_DIR
 from app.core.embedding import encode
 from app.dao import rule_dao
 from app.schemas.rule import RuleDoc, RuleHit, RuleSearchResult
+from app.services import retrieval
 
 log = logging.getLogger("market.rule")
 
@@ -31,6 +32,15 @@ RRF_K = 60           # RRF 公式里的平滑常数，业界默认 60
 KW_WEIGHT = 2.0      # 关键词路权重。实测 2:1 比等权好：向量路在「抽象规则」上噪声大，
 VEC_WEIGHT = 1.0     # 等权会把向量路的凑数召回抬进 top3（同大类命中率 0.735 → 0.741）
 FINAL_TOP_K = 3      # 融合后最终返回几条（计划书要求 top-3）
+
+# 向量路先多召回再切：要过第二级阈值，切完还得够 per_way_k 条名次给 RRF。
+# 只取 5 条的话，切完可能剩 2 条，向量路在融合里的分量就被动变轻了。
+VEC_RECALL_K = 10
+
+# 第二级相对阈值。比 price 的 0.9 松一点——
+# 规则库只有 94 条且语义相近的多（好几条都在讲危险品），切太狠会误杀真命中。
+# 这个值必须靠 Rule-Recall@3 实测定，不能照抄 price。
+RULE_RELATIVE_RATIO = 0.92
 
 RULES_FILE = os.path.join(DATA_DIR, "rules.jsonl")
 
@@ -185,10 +195,13 @@ async def search(text: str, per_way_k: int = 5) -> RuleSearchResult:
     if not text:
         return RuleSearchResult(query=text, took_ms=0)
 
-    # ① 向量路
-    vector = (await encode([text]))[0]
-    vec_rows = await rule_dao.search_vector(vector, per_way_k, VEC_MIN_SIM)
-    vec_rank = {row[0]: idx + 1 for idx, row in enumerate(vec_rows)}
+    # ① 向量路（第一级在 SQL 里、第二级在 retrieval 里，一行搞定）
+    vec_rows = await retrieval.recall(
+        text, rule_dao.search_vector, top_k=VEC_RECALL_K,
+        min_sim=VEC_MIN_SIM, relative_ratio=RULE_RELATIVE_RATIO,
+    )
+    # 只取前 per_way_k 条进 RRF：名次 6 以后贡献的分太小，还容易挤掉关键词路的真命中
+    vec_rank = {row[0]: idx + 1 for idx, row in enumerate(vec_rows[:per_way_k])}
 
     # ② 关键词路（返回 (rule_id, cover, rank)，名次在这里重新编）
     kw_rows = await rule_dao.search_keyword(tokenize(text), per_way_k)

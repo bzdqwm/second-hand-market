@@ -13,11 +13,18 @@ class ItemDoc(BaseModel):
 
     注意：Python 不连 MySQL，商品数据一律由 Java 推过来。
     Python 只负责「文本 → 向量 → 存 PG」，职责单一。
+
+    price / status / categoryId 是 Step 15 加的：参考价要在 Python 侧算分位数，
+    但价格躺在 MySQL 里，所以索引时顺手冗余一份到 item_vec。
+    三个字段都可空——Java 老调用不传也能入库，只是不参与参考价统计。
     """
 
     itemId: int = Field(..., gt=0, description="MySQL item.id")
     title: str = Field(..., min_length=1, max_length=100, description="商品标题")
     description: str | None = Field(None, max_length=5000, description="商品描述，可空")
+    price: float | None = Field(None, ge=0, description="标价（元），参考价统计用")
+    status: str | None = Field(None, max_length=20, description="商品状态 ON_SALE/SOLD…")
+    categoryId: int | None = Field(None, gt=0, description="类目 ID，参考价按类目收窄")
 
 
 class RuleDoc(BaseModel):
