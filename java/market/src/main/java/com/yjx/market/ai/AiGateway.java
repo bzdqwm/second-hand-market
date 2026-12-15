@@ -10,7 +10,13 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
 
 /**
  * 所有 Java → Python 调用的唯一出口。
@@ -39,19 +45,22 @@ public class AiGateway {
     private final RestClient userClient;
     private final RestClient auditClient;
     private final RestClient batchClient;
+    private final RestClient streamClient;
     private final AiCallLogMapper aiCallLogMapper;
 
     /**
-     * 显式构造器 + @Qualifier：容器里有三个 RestClient bean，
+     * 显式构造器 + @Qualifier：容器里有四个 RestClient bean，
      * 不点名的话 Spring 不知道注入哪个（会直接启动失败）。
      */
     public AiGateway(@Qualifier("pythonRestClient") RestClient userClient,
                      @Qualifier("pythonAuditRestClient") RestClient auditClient,
                      @Qualifier("pythonBatchRestClient") RestClient batchClient,
+                     @Qualifier("pythonStreamRestClient") RestClient streamClient,
                      AiCallLogMapper aiCallLogMapper) {
         this.userClient = userClient;
         this.auditClient = auditClient;
         this.batchClient = batchClient;
+        this.streamClient = streamClient;
         this.aiCallLogMapper = aiCallLogMapper;
     }
 
@@ -127,8 +136,77 @@ public class AiGateway {
         throw new AiUnavailableException("AI 服务不可用：" + path + "（" + status + "）", last);
     }
 
-    /** 落库失败绝不能影响主流程，所以整段吞掉 */
-    private void saveLog(AiCallType type, Long itemId, long costMs,
+    /**
+     * 流式链路上的调用（读超时 120s）。回调式：每收到一个 <b>数据帧</b> 就回调一次。
+     * <p>
+     * 为什么单独写而不复用 {@link #doPost}：
+     * <ul>
+     *   <li>doPost 用 {@code .retrieve().body(Class)}，那是「等整个响应体到齐再反序列化」，
+     *       流式响应永远等不到头；</li>
+     *   <li>重试语义也不一样——重试流式请求会让用户看到前半段重复两遍，宁可让他重点一次。</li>
+     * </ul>
+     * 传出去的是 <b>SSE 里 data: 后面的原始字符串</b>（一般是 JSON），由调用方决定怎么用。
+     * {@code [DONE]} 是结束标记，不会回调，也不会往下传。
+     *
+     * @return 这次调用的 ai_call_log 主键；落库失败返回 null（采纳率统计要它）
+     */
+    public Long streamPost(AiCallType type, Long itemId, String path, Object body,
+                           Consumer<String> onData) {
+        long start = System.currentTimeMillis();
+        try {
+            streamClient.post()
+                    .uri(path)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(body)
+                    .exchange((req, res) -> {
+                        // 注意：exchange 的返回值我们不关心，只要副作用（逐帧回调）
+                        readSse(res.getBody(), onData);
+                        return null;
+                    });
+            return saveLog(type, itemId, System.currentTimeMillis() - start, 0, "OK", null);
+        } catch (Exception e) {
+            String status = isTimeout(e) ? "TIMEOUT" : "FAIL";
+            String err = truncate(e.getMessage());
+            saveLog(type, itemId, System.currentTimeMillis() - start, 0, status, err);
+            throw new AiUnavailableException("AI 流式调用失败：" + path + "（" + status + "）", e);
+        }
+    }
+
+    /**
+     * 逐行解析 SSE。
+     * <p>
+     * 只认 {@code data:} 开头的行，其余（注释行、event/id 字段、空行）一律跳过。
+     * 这是 SSE 规范允许的最小实现——Python 那边只发了 data 帧，没必要写全解析器。
+     */
+    private void readSse(InputStream in, Consumer<String> onData) throws IOException {
+        if (in == null) {
+            return;
+        }
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (!line.startsWith("data:")) {
+                    continue;
+                }
+                String data = line.substring(5).trim();
+                if (data.isEmpty()) {
+                    continue;
+                }
+                if ("[DONE]".equals(data)) {
+                    return;
+                }
+                onData.accept(data);
+            }
+        }
+    }
+
+    /**
+     * 落库失败绝不能影响主流程，所以整段吞掉
+     *
+     * @return 新行主键；失败返回 null。文案优化的「采纳回写」要靠它定位是哪一次调用
+     */
+    private Long saveLog(AiCallType type, Long itemId, long costMs,
                          int retryCount, String status, String errorMsg) {
         try {
             AiCallLog row = new AiCallLog();
@@ -139,10 +217,13 @@ public class AiGateway {
             row.setRetryCount(retryCount);
             row.setErrorMsg(errorMsg);
             // tokens / grounded / accepted 暂时留空：
-            // 现在用的是 embedding，不消耗 token；采纳率等前端回传（Step 15 之后）
+            // 现在用的是 embedding，不消耗 token；采纳率等前端回传（Step 16 之后）
             aiCallLogMapper.insert(row);
+            // MyBatis-Plus 的 insert 会把自增主键回填到实体上
+            return row.getId();
         } catch (Exception e) {
             log.warn("AI 调用日志落库失败（不影响主流程）：type={}, err={}", type, e.getMessage());
+            return null;
         }
     }
 

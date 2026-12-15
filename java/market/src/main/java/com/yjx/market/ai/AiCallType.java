@@ -11,5 +11,7 @@ public enum AiCallType {
     /** 商品向量索引（后台） */
     INDEX,
     /** 内容机审（Step 14 接入） */
-    MODERATE
+    MODERATE,
+    /** 文案优化（Step 16 接入，流式） */
+    DESCRIBE
 }

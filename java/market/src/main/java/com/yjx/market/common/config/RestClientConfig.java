@@ -46,6 +46,21 @@ public class RestClientConfig {
         return build(Duration.ofSeconds(60));
     }
 
+    /**
+     * 流式链路的 RestClient（读超时 120 秒）。
+     * <p>
+     * 流式请求的特点是「连接一直开着，数据一点点来」，读超时管的是
+     * <b>两次收到数据之间的最长间隔</b>，不是总时长。
+     * <p>
+     * 为什么给到 120s：文案生成首 token 就要 2~3 秒，整段 5~15 秒；
+     * 中间如果模型思考久一点，3 秒或 15 秒的客户端会直接掐断连接，
+     * 前端就变成「字打到一半突然没了」。宁可给足，反正有 SseEmitter 的超时兜底。
+     */
+    @Bean
+    public RestClient pythonStreamRestClient() {
+        return build(Duration.ofSeconds(120));
+    }
+
     private RestClient build(Duration readTimeout) {
         // 必须锁死 HTTP/1.1：
         // JDK HttpClient 默认会先发 "Upgrade: h2c" 想升级到 HTTP/2，

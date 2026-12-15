@@ -7,13 +7,14 @@
 // ⚠️ 只做项目里真实存在的字段：标题、类目、图片、描述、价格。
 //    闲鱼上的「宝贝所在地」「发货方式」「原价」「属性规格」等一律不做。
 
-import { ref, reactive, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import ImageUploader from '../components/ImageUploader.vue'
 import { createItem } from '../api/item'
 import { getCategoryList } from '../api/category'
-import { recognizeCategory } from '../api/ai'
+import { recognizeCategory, markDescribeAccepted } from '../api/ai'
+import { streamPost } from '../utils/sse'
 import { toCascaderOptions } from '../utils/category'
 
 const router = useRouter()
@@ -156,7 +157,11 @@ function scorePct(score) {
   return Math.round((score || 0) * 100) + '%'
 }
 
-onBeforeUnmount(() => clearTimeout(aiTimer))
+onBeforeUnmount(() => {
+  clearTimeout(aiTimer)
+  // 页面关了还在读流，纯属浪费连接和 Python 侧的算力
+  describeAbort?.abort()
+})
 
 async function loadCategories() {
   categoryLoading.value = true
@@ -202,6 +207,96 @@ async function handleSubmit() {
 function handleReset() {
   formRef.value?.resetFields()
   form.images = []
+  suggest.visible = false
+}
+
+// ==================== AI 文案优化（Step 16） ====================
+// 交互：写几句口语描述 → 点「AI 优化」→ 建议区逐字冒出规范文案
+//      原文一个字不动，点「采用」才替换。
+//
+// 为什么原文绝不自动改：AI 可能漏掉用户写的真实瑕疵（「屏幕有轻微划痕」），
+// 当场覆盖就把这条信息弄丢了。必须让用户看过、确认过再决定。
+//
+// 为什么建议区要独立于描述框：让用户能左右对照——左边自己写的，右边 AI 整理的。
+
+const describeLoading = ref(false)   // 等首 token 期间（DeepSeek 首字要 2~3 秒）
+const suggest = reactive({
+  visible: false,
+  text: '',
+  streaming: false,
+  logId: null
+})
+
+let describeAbort = null
+
+// 标题太短没信息量，AI 只能瞎编；正在生成时也不许再点
+const canOptimize = computed(
+  () => form.title.trim().length >= 2 && !describeLoading.value && !suggest.streaming
+)
+
+async function runOptimize() {
+  if (!canOptimize.value) return
+
+  // 上一次没结束又点了一次：掐掉旧的，否则两段文字会交错着往外冒
+  describeAbort?.abort()
+  const controller = new AbortController()
+  describeAbort = controller
+
+  describeLoading.value = true
+  suggest.visible = true
+  suggest.text = ''
+  suggest.streaming = true
+  suggest.logId = null
+
+  await streamPost('/api/ai/describe', {
+    title: form.title.trim(),
+    // 空描述传 null，让后端按「只能根据标题写」处理
+    raw: form.description.trim() || null
+  }, {
+    signal: controller.signal,
+
+    onDelta: (text) => {
+      // 首块到了：从「正在思考」切成「正在生成」
+      describeLoading.value = false
+      suggest.text += text
+    },
+
+    onLogId: (id) => {
+      // 记下来，采用时回写 accepte，采纳率靠它统计
+      suggest.logId = id
+    },
+
+    onError: (msg) => {
+      describeLoading.value = false
+      suggest.streaming = false
+      ElMessage.error(msg)
+      // 一个字都没出来就别留个空框
+      if (!suggest.text) suggest.visible = false
+    },
+
+    onDone: () => {
+      describeLoading.value = false
+      suggest.streaming = false
+    }
+  })
+}
+
+function acceptSuggest() {
+  form.description = suggest.text
+  // 程序赋值不触发 el-form 校验，手动清掉可能的红字
+  formRef.value?.clearValidate('description')
+
+  // 采纳回写失败不打断用户：这是统计数据，丢了只影响采纳率，不影响发布
+  if (suggest.logId) {
+    markDescribeAccepted(suggest.logId).catch(() => {})
+  }
+
+  suggest.visible = false
+  ElMessage.success('已采用 AI 文案，可以再改改')
+}
+
+function discardSuggest() {
+  suggest.visible = false
 }
 </script>
 
@@ -298,14 +393,51 @@ function handleReset() {
         </el-form-item>
 
         <el-form-item label="宝贝描述" prop="description">
-          <el-input
-            v-model="form.description"
-            type="textarea"
-            :rows="6"
-            maxlength="5000"
-            show-word-limit
-            placeholder="描述一下宝贝的品牌型号、成色、购买时间、有无磕碰、配件是否齐全…"
-          />
+          <div class="desc-block">
+            <el-input
+              v-model="form.description"
+              type="textarea"
+              :rows="6"
+              maxlength="5000"
+              show-word-limit
+              placeholder="描述一下宝贝的品牌型号、成色、购买时间、有无磕碰、配件是否齐全…"
+            />
+
+            <!-- ★ AI 文案优化入口 -->
+            <div class="desc-ai">
+              <el-button
+                size="small"
+                :loading="describeLoading"
+                :disabled="!canOptimize"
+                @click="runOptimize"
+              >
+                AI 优化
+              </el-button>
+              <span class="desc-ai-hint">AI 只生成建议，不会动你写的内容</span>
+            </div>
+
+            <!-- 建议区：和原文视觉分开，明确「这不是你要发的内容」 -->
+            <div v-if="suggest.visible" class="desc-suggest">
+              <div class="suggest-head">
+                <span class="ai-badge">AI 建议</span>
+                <span class="suggest-status">
+                  <template v-if="suggest.streaming">
+                    {{ suggest.text ? '正在生成…' : '正在思考…' }}
+                  </template>
+                  <template v-else>生成完毕，要采用吗？</template>
+                </span>
+              </div>
+
+              <div class="suggest-body">
+                {{ suggest.text }}<span v-if="suggest.streaming" class="caret">▍</span>
+              </div>
+
+              <div v-if="!suggest.streaming && suggest.text" class="suggest-actions">
+                <el-button size="small" type="primary" @click="acceptSuggest">采用</el-button>
+                <el-button size="small" @click="discardSuggest">不用了</el-button>
+              </div>
+            </div>
+          </div>
         </el-form-item>
 
         <!-- ============ 价格 ============ -->
@@ -502,6 +634,75 @@ function handleReset() {
 .ai-cand:hover {
   border-color: var(--brand);
   color: var(--brand);
+}
+
+/* ================= 描述 + AI 文案优化 ================= */
+.desc-block {
+  width: 100%;
+}
+
+/* 「AI 优化」按钮行：按钮 + 一句话说明，别让用户以为会直接改掉原文 */
+.desc-ai {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-top: 8px;
+}
+
+.desc-ai-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* 建议区：虚线和浅橙底，和上面的输入框明确区分开 */
+.desc-suggest {
+  margin-top: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  border: 1px dashed var(--brand);
+  border-radius: var(--radius-md);
+  background: var(--brand-light);
+}
+
+.suggest-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.suggest-status {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* pre-wrap 必须加：AI 输出有分段，不加会挤成一坨 */
+.suggest-body {
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--text-sub);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 闪烁光标：让「它还在写」一眼可见，否则用户以为卡住了 */
+.caret {
+  color: var(--brand);
+  animation: caret-blink 1s steps(1) infinite;
+}
+
+@keyframes caret-blink {
+  0%,
+  50% {
+    opacity: 1;
+  }
+  50.01%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.suggest-actions {
+  margin-top: var(--space-sm);
 }
 
 /* ================= 吸底提交条 ================= */

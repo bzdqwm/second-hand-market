@@ -19,6 +19,7 @@ from app.core import db, embedding
 from app.core.config import WARMUP_ON_START
 from app.routers import blacklist as blacklist_router
 from app.routers import category as category_router
+from app.routers import describe as describe_router
 from app.routers import index as index_router
 from app.routers import moderate as moderate_router
 from app.routers import price as price_router
@@ -64,6 +65,7 @@ app.include_router(rule_router.router)
 app.include_router(blacklist_router.router)
 app.include_router(moderate_router.router)
 app.include_router(price_router.router)
+app.include_router(describe_router.router)
 
 
 @app.get("/health")
