@@ -15,15 +15,17 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { ArrowRight } from '@element-plus/icons-vue'
 import { getItemDetail } from '../api/item'
 import { createOrder, getOrderDetail, payOrder, cancelOrder } from '../api/order'
+import { getAddressList } from '../api/address'
+import AddressPicker from '../components/AddressPicker.vue'
 
 const route = useRoute()
 const router = useRouter()
 
 /** 和 backend 的 market.order.unpaid-timeout-minutes 保持一致 */
 const UNPAID_MINUTES = 15
-const RECEIVER_KEY = 'market.lastReceiver'
 
 /** true = 还没下单，页面里填收货信息；false = 订单已存在 */
 const isNew = computed(() => route.params.id === 'new')
@@ -38,22 +40,10 @@ let timer = null
 // 幂等键：点「立即支付」那一刻生成一次，失败重试复用同一个
 let idemKey = null
 
-const formRef = ref(null)
-const form = reactive({
-  receiverName: '',
-  receiverPhone: '',
-  receiverAddress: '',
-  buyerNote: ''
-})
-
-const rules = {
-  receiverName: [{ required: true, message: '请填写收货人姓名', trigger: 'blur' }],
-  receiverPhone: [
-    { required: true, message: '请填写手机号', trigger: 'blur' },
-    { pattern: /^1[3-9]\d{9}$/, message: '手机号格式不正确', trigger: 'blur' }
-  ],
-  receiverAddress: [{ required: true, message: '请填写收货地址', trigger: 'blur' }]
-}
+// ---- 收货地址 ----
+const addressList = ref([])
+const selectedAddress = ref(null) // 新单模式下选中的地址
+const pickerVisible = ref(false)
 
 const METHODS = [
   { key: 'mock', label: '模拟支付', hint: '演示用，不会真的扣款', available: true },
@@ -80,16 +70,24 @@ const goods = computed(() => {
   }
 })
 
-const receiver = computed(() =>
-  isNew.value
-    ? form
-    : {
-        receiverName: order.value?.receiverName,
-        receiverPhone: order.value?.receiverPhone,
-        receiverAddress: order.value?.receiverAddress,
-        buyerNote: order.value?.buyerNote
-      }
-)
+const receiver = computed(() => {
+  if (!isNew.value) {
+    return {
+      receiverName: order.value?.receiverName,
+      receiverPhone: order.value?.receiverPhone,
+      receiverAddress: order.value?.receiverAddress,
+      buyerNote: order.value?.buyerNote
+    }
+  }
+  // 新单：直接用选中的地址簿条目
+  const a = selectedAddress.value
+  return {
+    receiverName: a?.receiverName,
+    receiverPhone: a?.receiverPhone,
+    receiverAddress: a?.fullAddress,
+    buyerNote: null
+  }
+})
 
 const isUnpaid = computed(() => !isNew.value && order.value?.status === 'UNPAID')
 const canPay = computed(() => isNew.value || isUnpaid.value)
@@ -125,14 +123,15 @@ async function loadNew() {
     throw new Error('缺少商品信息')
   }
   item.value = await getItemDetail(itemId)
-  // 之前买过东西的，把上次的收货信息带出来
+
+  // 地址簿：默认地址优先，没有默认就选第一条
   try {
-    const saved = JSON.parse(localStorage.getItem(RECEIVER_KEY) || '{}')
-    form.receiverName = saved.receiverName || ''
-    form.receiverPhone = saved.receiverPhone || ''
-    form.receiverAddress = saved.receiverAddress || ''
+    addressList.value = await getAddressList()
+    selectedAddress.value =
+      addressList.value.find((a) => a.isDefault) || addressList.value[0] || null
   } catch {
-    // 存坏了当没存过
+    addressList.value = []
+    selectedAddress.value = null
   }
 }
 
@@ -165,33 +164,27 @@ async function submitPay() {
   if (paying.value || !canPay.value) return
 
   if (isNew.value) {
-    const valid = await formRef.value?.validate().catch(() => false)
-    if (!valid) return
+    if (!selectedAddress.value) {
+      ElMessage.warning('请先选择收货地址')
+      pickerVisible.value = true
+      return
+    }
 
     if (!idemKey) idemKey = newIdemKey()
 
     paying.value = true
     let created = null
     try {
+      const a = selectedAddress.value
       // ① 下单（锁商品、占住这一单）
       created = await createOrder({
         itemId: goods.value.itemId,
         idemKey,
-        receiverName: form.receiverName.trim(),
-        receiverPhone: form.receiverPhone.trim(),
-        receiverAddress: form.receiverAddress.trim(),
-        buyerNote: form.buyerNote.trim() || null
+        receiverName: a.receiverName,
+        receiverPhone: a.receiverPhone,
+        receiverAddress: a.fullAddress,
+        buyerNote: null
       })
-
-      // 记住收货信息，下次不用重填
-      localStorage.setItem(
-        RECEIVER_KEY,
-        JSON.stringify({
-          receiverName: form.receiverName.trim(),
-          receiverPhone: form.receiverPhone.trim(),
-          receiverAddress: form.receiverAddress.trim()
-        })
-      )
 
       // ② 付款
       await payOrder(created.orderId)
@@ -273,6 +266,11 @@ function goItem() {
   const id = goods.value.itemId
   if (id) router.push(`/item/${id}`)
 }
+
+/** 地址选择器里选中了一条 */
+function onPickAddress(a) {
+  selectedAddress.value = a
+}
 </script>
 
 <template>
@@ -302,42 +300,28 @@ function goItem() {
           </el-button>
         </div>
 
-        <!-- 收货信息：新单可编辑，老单只读 -->
-        <div class="card">
-          <div class="card-head">
-            <span>收货信息</span>
-            <span v-if="!isNew" class="muted">下单时填写</span>
-          </div>
+        <!-- 收货信息：新单可点箭头切换地址，老单只读（下单时的快照） -->
+        <div
+          class="card addr-card"
+          :class="{ clickable: isNew }"
+          @click="isNew && (pickerVisible = true)"
+        >
+          <!-- 新单：显示选中的地址 -->
+          <template v-if="isNew">
+            <div v-if="selectedAddress" class="addr">
+              <div class="addr-line1">
+                <span v-if="selectedAddress.isDefault" class="addr-tag-default">默认</span>
+                <span v-if="selectedAddress.tag" class="addr-tag">{{ selectedAddress.tag }}</span>
+                <span class="addr-name">{{ selectedAddress.receiverName }}</span>
+                <span class="addr-phone">{{ maskPhone(selectedAddress.receiverPhone) }}</span>
+              </div>
+              <div class="addr-line2">{{ selectedAddress.fullAddress }}</div>
+            </div>
+            <div v-else class="addr-empty">+ 添加收货地址</div>
+            <el-icon class="addr-arrow"><ArrowRight /></el-icon>
+          </template>
 
-          <el-form v-if="isNew" ref="formRef" :model="form" :rules="rules" label-width="76px">
-            <el-form-item label="收货人" prop="receiverName">
-              <el-input v-model="form.receiverName" maxlength="50" placeholder="真实姓名" />
-            </el-form-item>
-            <el-form-item label="手机号" prop="receiverPhone">
-              <el-input v-model="form.receiverPhone" maxlength="11" placeholder="11 位手机号" />
-            </el-form-item>
-            <el-form-item label="收货地址" prop="receiverAddress">
-              <el-input
-                v-model="form.receiverAddress"
-                type="textarea"
-                :rows="2"
-                maxlength="200"
-                show-word-limit
-                placeholder="省市区 + 详细地址"
-              />
-            </el-form-item>
-            <el-form-item label="留言">
-              <el-input
-                v-model="form.buyerNote"
-                type="textarea"
-                :rows="2"
-                maxlength="200"
-                show-word-limit
-                placeholder="选填，比如什么时候方便收货"
-              />
-            </el-form-item>
-          </el-form>
-
+          <!-- 老单：只读 -->
           <div v-else class="addr">
             <div class="addr-line1">
               <span class="addr-name">{{ receiver.receiverName }}</span>
@@ -425,6 +409,13 @@ function goItem() {
         </div>
       </div>
     </div>
+
+    <!-- 收货地址选择器 -->
+    <AddressPicker
+      v-model:visible="pickerVisible"
+      :selected-id="selectedAddress?.id ?? null"
+      @select="onPickAddress"
+    />
   </div>
 </template>
 
@@ -511,6 +502,55 @@ function goItem() {
   margin-top: 6px;
   font-size: 12px;
   color: var(--text-muted);
+}
+
+/* ---------- 收货地址卡片 ---------- */
+.addr-card {
+  position: relative;
+  padding-right: 36px;
+}
+
+.addr-card.clickable {
+  cursor: pointer;
+}
+
+.addr-card.clickable:hover {
+  background: #fafafa;
+}
+
+.addr-tag-default {
+  font-size: 11px;
+  color: #e1251b;
+  border: 1px solid #f5b7b3;
+  border-radius: 3px;
+  padding: 0 4px;
+  line-height: 15px;
+  flex-shrink: 0;
+}
+
+.addr-tag {
+  font-size: 11px;
+  color: #1e80ff;
+  border: 1px solid #a8c8f5;
+  border-radius: 3px;
+  padding: 0 4px;
+  line-height: 15px;
+  flex-shrink: 0;
+}
+
+.addr-arrow {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-faint);
+  font-size: 14px;
+}
+
+.addr-empty {
+  font-size: 13px;
+  color: var(--text-muted);
+  padding: 4px 0;
 }
 
 /* ---------- 商品行 ---------- */

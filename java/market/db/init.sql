@@ -155,6 +155,27 @@ CREATE TABLE IF NOT EXISTS download_log (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '图片下载审计表';
 
 -- ------------------------------------------------------------
+-- 8.1 用户收货地址簿：下单时选地址，不用每次重填
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS user_address (
+    id             BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    user_id        BIGINT       NOT NULL                COMMENT '所属用户',
+    receiver_name  VARCHAR(50)  NOT NULL                COMMENT '收货人',
+    receiver_phone VARCHAR(20)  NOT NULL                COMMENT '手机号',
+    province       VARCHAR(30)  NOT NULL DEFAULT ''     COMMENT '省',
+    city           VARCHAR(30)  NOT NULL DEFAULT ''     COMMENT '市',
+    district       VARCHAR(30)  NOT NULL DEFAULT ''     COMMENT '区/县',
+    detail         VARCHAR(200) NOT NULL                COMMENT '详细地址',
+    telephone      VARCHAR(20)  DEFAULT NULL            COMMENT '固定电话（选填）',
+    email          VARCHAR(100) DEFAULT NULL            COMMENT '邮箱（选填）',
+    tag            VARCHAR(10)  DEFAULT NULL            COMMENT '家/公司/学校',
+    is_default     TINYINT      NOT NULL DEFAULT 0      COMMENT '1=默认地址',
+    create_time    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_user (user_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '用户收货地址簿';
+
+-- ------------------------------------------------------------
 -- 9. AI 调用日志表：指标来源（采纳率、耗时、拒答率）
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS ai_call_log (
