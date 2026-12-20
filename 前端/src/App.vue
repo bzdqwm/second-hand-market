@@ -63,7 +63,9 @@ function onUserCommand(cmd) {
   if (cmd === 'settings') {
     router.push('/settings')
   } else if (cmd === 'my') {
-    router.push('/my')
+    // 带上 tab=items 是必须的：如果当前已经停在「我买到的」，
+    // 光跳 /my 不会重新挂载组件，页面看起来没反应
+    router.push({ path: '/my', query: { tab: 'items' } })
   } else if (cmd === 'bought') {
     // 「我的宝贝」＝我买到的东西。直接落到订单 Tab，省掉用户再点一下
     router.push({ path: '/my', query: { tab: 'bought' } })

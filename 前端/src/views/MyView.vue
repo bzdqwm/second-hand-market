@@ -26,6 +26,20 @@ const activeTab = ref(TABS.some((t) => t.key === route.query.tab) ? route.query.
 watch(activeTab, (tab) => {
   router.replace({ query: { ...route.query, tab } })
 })
+
+/**
+ * 反过来也要监听 URL：从顶栏菜单点「我的宝贝」跳 /my?tab=bought 时，
+ * 如果当前已经在这个页面，组件不会重新挂载，onMounted 那套初始化不会跑第二遍。
+ * 只靠上面那个 watch 的话，用户点完菜单会发现页面纹丝不动。
+ */
+watch(
+  () => route.query.tab,
+  (tab) => {
+    if (tab && TABS.some((t) => t.key === tab) && tab !== activeTab.value) {
+      activeTab.value = tab
+    }
+  }
+)
 </script>
 
 <template>
