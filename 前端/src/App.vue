@@ -58,12 +58,15 @@ const userInitial = computed(() => {
   return name.slice(0, 1).toUpperCase()
 })
 
-// 顶栏下拉菜单的三项
+// 顶栏下拉菜单
 function onUserCommand(cmd) {
   if (cmd === 'settings') {
     router.push('/settings')
   } else if (cmd === 'my') {
     router.push('/my')
+  } else if (cmd === 'bought') {
+    // 「我的宝贝」＝我买到的东西。直接落到订单 Tab，省掉用户再点一下
+    router.push({ path: '/my', query: { tab: 'bought' } })
   } else if (cmd === 'logout') {
     logout()
   }
@@ -102,7 +105,7 @@ const isSell = computed(() => route.name === 'sell')
 
       <div class="user-area">
         <template v-if="user">
-          <!-- 点开是下拉菜单：账户设置 / 我发布的 / 退出登录 -->
+          <!-- 点开是下拉菜单：账户设置 / 我发布的 / 我的宝贝 / 退出登录 -->
           <el-dropdown trigger="click" placement="bottom-end" @command="onUserCommand">
             <span class="user-trigger">
               <el-avatar :size="28" :src="user.avatar || undefined" class="u-avatar">
@@ -116,6 +119,7 @@ const isSell = computed(() => route.name === 'sell')
               <el-dropdown-menu>
                 <el-dropdown-item command="settings">账户设置</el-dropdown-item>
                 <el-dropdown-item command="my">我发布的</el-dropdown-item>
+                <el-dropdown-item command="bought">我的宝贝</el-dropdown-item>
                 <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
               </el-dropdown-menu>
             </template>
