@@ -392,7 +392,9 @@ function applyCustomTag() {
 }
 
 .ap-body {
-  min-height: 220px;
+  /* 两个 Tab 高度保持一致：不然「切换地址」人少时弹窗会缩成一条，
+     点 Tab 来回切换页面高度跳来跳去，看着难受 */
+  min-height: 520px;
 }
 
 .ap-empty {
@@ -407,7 +409,7 @@ function applyCustomTag() {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 12px;
-  max-height: 46vh;
+  max-height: 430px;
   overflow-y: auto;
   padding: 4px;
 }
