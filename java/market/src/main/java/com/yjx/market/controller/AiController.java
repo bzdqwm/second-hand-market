@@ -10,8 +10,8 @@ import com.yjx.market.pojo.dto.DescribeDTO;
 import com.yjx.market.pojo.vo.AiCategoryVO;
 import com.yjx.market.service.ai.AiDescribeService;
 import jakarta.validation.Valid;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -26,7 +26,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Slf4j
 @RestController
 @RequestMapping("/api/ai")
-@RequiredArgsConstructor
 public class AiController {
 
     /** 流式连接最长活 2 分钟：文案生成 5~15 秒，留足余量，同时防连接泄漏 */
@@ -36,6 +35,25 @@ public class AiController {
     private final AiDescribeClient aiDescribeClient;
     private final AiDescribeService aiDescribeService;
     private final TaskExecutor taskExecutor;
+
+    /**
+     * 显式构造器，只为了给 taskExecutor 加 @Qualifier。
+     * <p>
+     * 为什么不继续用 @RequiredArgsConstructor：开了 {@code @EnableScheduling} 之后
+     * Spring Boot 会额外自动配置一个 {@code taskScheduler}（它本身也实现了 TaskExecutor），
+     * 于是按类型注入 TaskExecutor 会找到两个候选 bean 直接启动失败。
+     * Lombok 不会把字段上的 {@code @Qualifier} 复制到构造器参数上（除非配 lombok.config），
+     * 与其为一个注解加全局配置，不如这里手写四行。
+     */
+    public AiController(AiCategoryClient aiCategoryClient,
+                        AiDescribeClient aiDescribeClient,
+                        AiDescribeService aiDescribeService,
+                        @Qualifier("applicationTaskExecutor") TaskExecutor taskExecutor) {
+        this.aiCategoryClient = aiCategoryClient;
+        this.aiDescribeClient = aiDescribeClient;
+        this.aiDescribeService = aiDescribeService;
+        this.taskExecutor = taskExecutor;
+    }
 
     /** 根据标题猜类目。发布页输入标题时调。 */
     @PostMapping("/category")

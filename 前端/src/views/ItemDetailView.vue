@@ -23,6 +23,9 @@ let idemKey = null
 
 const STATUS_TEXT = {
   ON_SALE: '在售',
+  // LOCKED 和 SOLD 必须分开显示：LOCKED 是「有人下了单还没付款」，
+  // 如果也显示「已售出」，卖家会以为钱到手了
+  LOCKED: '交易中',
   OFF_SALE: '已下架',
   PENDING_AUDIT: '审核中',
   SOLD: '已售出',
