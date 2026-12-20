@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yjx.market.common.exception.AiUnavailableException;
 import com.yjx.market.common.exception.BusinessException;
 import com.yjx.market.common.oss.OssTemplate;
+import com.yjx.market.common.oss.ItemCoverResolver;
 import com.yjx.market.common.result.ResultCode;
 import com.yjx.market.common.status.ItemStatus;
 import com.yjx.market.common.status.ItemStatusMachine;
@@ -71,6 +72,7 @@ public class ItemServiceImpl implements ItemService {
     private final AuditRecordMapper auditRecordMapper; // 新增：我发布的列表要带驳回理由
     private final ApplicationEventPublisher eventPublisher; // 新增：上架后发事件建向量索引
     private final TradeOrderMapper tradeOrderMapper; // 新增：详情要判断「查看者是不是下单的买家」
+    private final ItemCoverResolver coverResolver; // 新增：封面 key → 签名 URL（和订单列表共用一套规则）
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -404,11 +406,7 @@ public class ItemServiceImpl implements ItemService {
 
     /** 数据库存的是原图 key，列表卡片用缩略图（省 10 倍流量） */
     private String coverThumbUrl(String coverKey) {
-        if (coverKey == null || coverKey.isBlank()) {
-            return null;
-        }
-        String thumbKey = coverKey.replaceAll("\\.jpg$", "_thumb.jpg");
-        return ossTemplate.signedUrl(thumbKey, false);
+        return coverResolver.thumbUrl(coverKey);
     }
 
     /** 实体 → 卡片 VO */

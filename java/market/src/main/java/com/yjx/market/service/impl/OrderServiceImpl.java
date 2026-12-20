@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yjx.market.common.exception.BusinessException;
+import com.yjx.market.common.oss.ItemCoverResolver;
 import com.yjx.market.common.result.ResultCode;
 import com.yjx.market.mapper.ItemMapper;
 import com.yjx.market.mapper.UserMapper;
@@ -60,15 +61,18 @@ public class OrderServiceImpl implements OrderService {
     private final TradeOrderMapper orderMapper;
     private final UserMapper userMapper;
     private final TransactionTemplate transactionTemplate;
+    private final ItemCoverResolver coverResolver;
 
     public OrderServiceImpl(ItemMapper itemMapper,
                             TradeOrderMapper orderMapper,
                             UserMapper userMapper,
-                            PlatformTransactionManager transactionManager) {
+                            PlatformTransactionManager transactionManager,
+                            ItemCoverResolver coverResolver) {
         this.itemMapper = itemMapper;
         this.orderMapper = orderMapper;
         this.userMapper = userMapper;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.coverResolver = coverResolver;
     }
 
     // ==================== 下单 ====================
@@ -340,7 +344,9 @@ public class OrderServiceImpl implements OrderService {
             Item item = itemMap.get(o.getItemId());
             vo.setItemId(o.getItemId());
             vo.setItemTitle(item == null ? "（商品已删除）" : item.getTitle());
-            vo.setItemCover(item == null ? null : item.getCoverUrl());
+            // 封面必须签名：cover_url 存的是 OSS object key，不是可访问的 URL。
+            // 直接塞给前端就是一张破图（订单列表之前就是这个 bug）。
+            vo.setItemCover(item == null ? null : coverResolver.thumbUrl(item.getCoverUrl()));
 
             User buyer = userMap.get(o.getBuyerId());
             User seller = userMap.get(o.getSellerId());
