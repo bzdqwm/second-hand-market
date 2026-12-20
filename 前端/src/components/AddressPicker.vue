@@ -8,7 +8,6 @@
 // 级联选择器要内置一整份省市区字典（几千行数据），对二手交易平台没必要。
 import { ref, reactive, computed, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Close } from '@element-plus/icons-vue'
 import {
   getAddressList,
   createAddress,
@@ -229,8 +228,8 @@ function applyCustomTag() {
 <template>
   <el-dialog
     :model-value="visible"
-    width="760px"
-    top="8vh"
+    width="900px"
+    top="7vh"
     :close-on-click-modal="false"
     class="ap-dialog"
     @update:model-value="emit('update:visible', $event)"
@@ -245,7 +244,6 @@ function applyCustomTag() {
             {{ isEdit ? '编辑收货地址' : '新增收货地址' }}
           </span>
         </div>
-        <el-icon class="ap-close" @click="close"><Close /></el-icon>
       </div>
     </template>
 
@@ -290,7 +288,7 @@ function applyCustomTag() {
 
     <!-- ============ Tab 2：新增 / 编辑 ============ -->
     <div v-else class="ap-body">
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="92px">
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="118px">
         <el-form-item label="所在地区" required>
           <div class="ap-region-row">
             <el-input v-model="form.province" maxlength="30" placeholder="省" />
@@ -391,12 +389,6 @@ function applyCustomTag() {
   color: #e1251b;
   border-bottom-color: #e1251b;
   font-weight: 600;
-}
-
-.ap-close {
-  cursor: pointer;
-  color: var(--text-muted);
-  font-size: 18px;
 }
 
 .ap-body {
@@ -542,7 +534,12 @@ function applyCustomTag() {
 
 /* ---------- 表单 ---------- */
 .ap-body :deep(.el-form-item) {
-  margin-bottom: 16px;
+  margin-bottom: 18px;
+}
+
+/* label 一律不换行——「收货人姓名」被挤成竖排两个字太难看 */
+.ap-body :deep(.el-form-item__label) {
+  white-space: nowrap;
 }
 
 .ap-region-row {
