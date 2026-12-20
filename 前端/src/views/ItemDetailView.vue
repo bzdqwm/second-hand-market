@@ -1,12 +1,13 @@
 <script setup>
 // 商品详情页：图片轮播 + 信息区 + 卖家信息
 //
-// 「立即购买 / 下载 / 问答」三个按钮按计划书先占位，不接逻辑
+// 「立即购买」已接入（Step 17 第一段）；「下载 / 问答」按计划书先占位
 
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getItemDetail, changeItemStatus } from '../api/item'
+import { createOrder } from '../api/order'
 
 const route = useRoute()
 
@@ -14,6 +15,11 @@ const item = ref(null)
 const loading = ref(false)
 const failed = ref('')
 const statusLoading = ref(false)
+const buyLoading = ref(false)
+
+// 幂等键：点「立即购买」那一刻生成一次，失败重试复用同一个。
+// 用普通变量而不是 ref —— 它不参与渲染，不需要响应式。
+let idemKey = null
 
 const STATUS_TEXT = {
   ON_SALE: '在售',
@@ -31,11 +37,17 @@ const canToggle = computed(
   () => item.value?.owner && ['ON_SALE', 'OFF_SALE', 'PENDING_AUDIT'].includes(item.value.status)
 )
 
+// 只有「在售」且「不是自己的」才能买。
+// owner 是后端算好的（当前查看者是不是卖家本人），比前端比对 id 可靠。
+const canBuy = computed(() => item.value?.status === 'ON_SALE' && !item.value?.owner)
+
 onMounted(load)
 
 async function load() {
   loading.value = true
   failed.value = ''
+  // 换了商品就换一把新锁：旧 key 对应的订单跟新商品没关系
+  idemKey = null
   try {
     item.value = await getItemDetail(route.params.id)
   } catch (e) {
@@ -44,6 +56,37 @@ async function load() {
     failed.value = e?.message || '商品不存在或已下架'
   } finally {
     loading.value = false
+  }
+}
+
+/** 生成幂等键。crypto.randomUUID 只在安全上下文（https / localhost）可用，兜个底 */
+function newIdemKey() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+async function handleBuy() {
+  if (!canBuy.value || buyLoading.value) return
+
+  // 关键：只有第一次点击才生成 key。
+  // 请求失败重试时必须还是这同一个 key，否则数据库认不出「这是同一次下单」，
+  // 用户狂点就会生成一堆订单。
+  if (!idemKey) {
+    idemKey = newIdemKey()
+  }
+
+  buyLoading.value = true
+  try {
+    const order = await createOrder({ itemId: item.value.id, idemKey })
+    ElMessage.success(`下单成功，订单号 ${order.orderNo}`)
+    // 商品已被标成 SOLD，重新拉一次详情让页面状态同步（按钮会变「已售出」）
+    await load()
+  } catch (e) {
+    // 错误提示由拦截器统一弹；这里保留 idemKey，用户重试还是同一次下单
+  } finally {
+    buyLoading.value = false
   }
 }
 
@@ -131,15 +174,25 @@ function fmtPrice(v) {
             <span class="owner-hint">上架后才会出现在首页</span>
           </div>
 
-          <!-- 三个占位按钮 -->
+          <!-- 操作区 -->
           <div class="actions">
-            <el-button type="primary" size="large" class="act-main" @click="placeholder('立即购买')">
-              立即购买
+            <!-- 自己的商品不显示购买按钮：后端会拒，但不是每家店都希望自己看到这个按钮 -->
+            <el-button
+              v-if="!item.owner"
+              type="primary"
+              size="large"
+              class="act-main"
+              :loading="buyLoading"
+              :disabled="!canBuy"
+              @click="handleBuy"
+            >
+              {{ item.status === 'ON_SALE' ? '立即购买' : statusText }}
             </el-button>
             <el-button size="large" @click="placeholder('下载')">下载</el-button>
             <el-button size="large" @click="placeholder('问答')">问答</el-button>
           </div>
-          <p class="actions-hint">交易、下载、问答能力按计划书在后续 Step 实现</p>
+          <p v-if="item.owner" class="actions-hint">这是你发布的商品，不能购买自己的商品</p>
+          <p v-else class="actions-hint">下载、问答能力按计划书在后续 Step 实现</p>
         </div>
       </div>
 
