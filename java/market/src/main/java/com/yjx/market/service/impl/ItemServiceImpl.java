@@ -14,6 +14,7 @@ import com.yjx.market.mapper.CategoryMapper;
 import com.yjx.market.mapper.AuditRecordMapper;
 import com.yjx.market.mapper.ItemImageMapper;
 import com.yjx.market.mapper.ItemMapper;
+import com.yjx.market.mapper.TradeOrderMapper;
 import com.yjx.market.mapper.UserMapper;
 import com.yjx.market.pojo.dto.ItemCreateDTO;
 import com.yjx.market.pojo.dto.ItemQueryDTO;
@@ -21,6 +22,7 @@ import com.yjx.market.pojo.entity.Category;
 import com.yjx.market.pojo.entity.AuditRecord;
 import com.yjx.market.pojo.entity.Item;
 import com.yjx.market.pojo.entity.ItemImage;
+import com.yjx.market.pojo.entity.TradeOrder;
 import com.yjx.market.pojo.entity.User;
 import com.yjx.market.pojo.vo.*;
 import com.yjx.market.service.ItemService;
@@ -48,8 +50,14 @@ import java.util.stream.Collectors;
 public class ItemServiceImpl implements ItemService {
 
 
-    /** 这些状态不允许编辑：在售改内容会坑买家，已售改也没意义 */
-    private static final Set<ItemStatus> NOT_EDITABLE = EnumSet.of(ItemStatus.ON_SALE, ItemStatus.SOLD);
+    /**
+     * 这些状态不允许编辑：在售改内容会坑买家，已售改也没意义。
+     * <p>
+     * LOCKED（交易中）更要挡住——买家已经下单了，卖家这时改价格/描述，
+     * 买家看到的东西和下单时变成两回事。要改必须先让订单取消。
+     */
+    private static final Set<ItemStatus> NOT_EDITABLE = EnumSet.of(
+            ItemStatus.ON_SALE, ItemStatus.LOCKED, ItemStatus.SOLD);
 
     private static final int MAX_IMAGES = 5;
 
@@ -62,6 +70,7 @@ public class ItemServiceImpl implements ItemService {
     private final OssTemplate ossTemplate;// 新增：给封面签缩略图地址
     private final AuditRecordMapper auditRecordMapper; // 新增：我发布的列表要带驳回理由
     private final ApplicationEventPublisher eventPublisher; // 新增：上架后发事件建向量索引
+    private final TradeOrderMapper tradeOrderMapper; // 新增：详情要判断「查看者是不是下单的买家」
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -243,9 +252,14 @@ public class ItemServiceImpl implements ItemService {
             throw new BusinessException(ResultCode.NOT_FOUND, "商品不存在");
         }
 
-        // ② 可见性：只有「在售」对外公开
+        // ② 可见性
+        //    默认只有「在售」对外公开，非在售只有卖家本人能看。
+        //    但下单的买家必须能看——商品此刻是 LOCKED（交易中）或 SOLD（已完成），
+        //    如果不放行，买家点完「立即购买」页面立刻 404，会看到
+        //    「下单成功」和「商品不存在」两条互相矛盾的提示。
         boolean isOwner = currentUserId != null && currentUserId.equals(item.getSellerId());
-        if (!ItemStatus.ON_SALE.getCode().equals(item.getStatus()) && !isOwner) {
+        boolean isOnSale = ItemStatus.ON_SALE.getCode().equals(item.getStatus());
+        if (!isOnSale && !isOwner && !isBuyerOfItem(itemId, currentUserId)) {
             // 故意返回 404 而不是 403：别告诉陌生人「这个 id 存在但你没权限」
             throw new BusinessException(ResultCode.NOT_FOUND, "商品不存在或已下架");
         }
@@ -295,6 +309,27 @@ public class ItemServiceImpl implements ItemService {
         vo.setOwner(isOwner);
 
         return vo;
+    }
+
+    /**
+     * 这个用户是不是这件商品「有效订单」的买家。
+     * <p>
+     * 为什么要单独判断：商品一旦被下单就变成 LOCKED，收货后变 SOLD，
+     * 两种状态都不是 ON_SALE。如果详情接口只放行「在售」和「卖家本人」，
+     * 买家点完「立即购买」后刷新页面就会 404——自己刚买的商品自己看不到。
+     * <p>
+     * 为什么包含 COMPLETED：买家应该有权利回看自己买过的东西。
+     * 不包含 CANCELLED：订单取消了就不再是「相关的人」。
+     */
+    private boolean isBuyerOfItem(Long itemId, Long userId) {
+        if (userId == null) {
+            return false;
+        }
+        Long count = tradeOrderMapper.selectCount(new LambdaQueryWrapper<TradeOrder>()
+                .eq(TradeOrder::getItemId, itemId)
+                .eq(TradeOrder::getBuyerId, userId)
+                .in(TradeOrder::getStatus, List.of("UNPAID", "PAID", "SHIPPED", "COMPLETED")));
+        return count != null && count > 0;
     }
 
     @Override

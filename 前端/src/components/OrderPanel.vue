@@ -187,6 +187,13 @@ onMounted(load)
             <span class="dot">·</span>
             下单 {{ order.createTime }}
           </div>
+          <!-- 收货信息：卖家靠这个发货，买家用来核对自己填的对不对 -->
+          <div v-if="order.receiverName" class="order-receiver">
+            收货 {{ order.receiverName }} {{ order.receiverPhone }}
+            <span class="dot">·</span>
+            {{ order.receiverAddress }}
+            <div v-if="order.buyerNote" class="order-note">留言：{{ order.buyerNote }}</div>
+          </div>
         </div>
 
         <el-tag class="order-status" effect="light" :type="ORDER_STATUS_TYPE[order.status]">
@@ -322,6 +329,19 @@ onMounted(load)
 }
 
 .order-time {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.order-receiver {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-body);
+  line-height: 1.5;
+}
+
+.order-note {
   margin-top: 2px;
   font-size: 11px;
   color: var(--text-muted);

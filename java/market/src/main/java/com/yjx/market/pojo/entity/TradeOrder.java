@@ -43,6 +43,18 @@ public class TradeOrder {
     /** 幂等键，前端提交时生成 */
     private String idemKey;
 
+    /** 收货人姓名 */
+    private String receiverName;
+
+    /** 收货电话 */
+    private String receiverPhone;
+
+    /** 收货地址 */
+    private String receiverAddress;
+
+    /** 买家留言（选填） */
+    private String buyerNote;
+
     /** 下单时间 */
     private LocalDateTime createTime;
 

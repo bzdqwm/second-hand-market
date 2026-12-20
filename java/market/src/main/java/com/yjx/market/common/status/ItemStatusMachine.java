@@ -44,9 +44,13 @@ public final class ItemStatusMachine {
         table.put(StatusActor.ADMIN, admin);
 
         // ---------- 系统 ----------
+        // 只有系统能碰 LOCKED / SOLD：下单锁定、收货售出、取消还原都走
+        // ItemMapper 里的原子 UPDATE（带 version/status 条件），不走这张表。
+        // 这里列出来是为了让规则表完整——看表就知道商品状态全貌，不用去翻 SQL。
         Map<ItemStatus, Set<ItemStatus>> system = new EnumMap<>(ItemStatus.class);
         system.put(ItemStatus.PENDING_AUDIT, EnumSet.of(ItemStatus.ON_SALE));  // 机审 LOW 自动上架
-        system.put(ItemStatus.ON_SALE, EnumSet.of(ItemStatus.SOLD));           // 下单成功
+        system.put(ItemStatus.ON_SALE, EnumSet.of(ItemStatus.LOCKED));          // 下单锁定
+        system.put(ItemStatus.LOCKED, EnumSet.of(ItemStatus.SOLD, ItemStatus.ON_SALE));  // 收货售出 / 取消还原
         table.put(StatusActor.SYSTEM, system);
 
         return table;

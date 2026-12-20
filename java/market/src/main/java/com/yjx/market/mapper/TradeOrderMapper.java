@@ -21,14 +21,19 @@ public interface TradeOrderMapper extends BaseMapper<TradeOrder> {
      * 返回影响行数 0。比起让 MySQL 抛 {@code DuplicateKeyException} 再捕获，
      * 好处是<b>不会把当前事务标记成 rollback-only</b>——
      * 一旦事务被标记回滚，后面想再查一次已有订单都会报 UnexpectedRollbackException。
+     * <p>
+     * ⚠️ <b>这是手写 SQL：TradeOrder 实体加字段时必须同步改这里</b>，
+     * 否则字段会静默丢掉（实体有值、库里是默认值），编译期完全发现不了。
      *
      * @return 1 = 新插入；0 = 幂等键已存在（重复提交）
      */
     @Insert("""
             INSERT INTO trade_order
-                (order_no, item_id, buyer_id, seller_id, amount, status, idem_key)
+                (order_no, item_id, buyer_id, seller_id, amount, status, idem_key,
+                 receiver_name, receiver_phone, receiver_address, buyer_note)
             VALUES
-                (#{orderNo}, #{itemId}, #{buyerId}, #{sellerId}, #{amount}, #{status}, #{idemKey})
+                (#{orderNo}, #{itemId}, #{buyerId}, #{sellerId}, #{amount}, #{status}, #{idemKey},
+                 #{receiverName}, #{receiverPhone}, #{receiverAddress}, #{buyerNote})
             ON DUPLICATE KEY UPDATE id = id
             """)
     @Options(useGeneratedKeys = true, keyProperty = "id")

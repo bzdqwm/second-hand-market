@@ -126,6 +126,11 @@ public class OrderServiceImpl implements OrderService {
         order.setAmount(item.getPrice());
         order.setStatus(OrderStatus.UNPAID.name());
         order.setIdemKey(dto.getIdemKey());
+        // 收货信息在下单时就落库：没地址没电话，卖家根本发不了货
+        order.setReceiverName(dto.getReceiverName());
+        order.setReceiverPhone(dto.getReceiverPhone());
+        order.setReceiverAddress(dto.getReceiverAddress());
+        order.setBuyerNote(dto.getBuyerNote());
 
         int rows = orderMapper.insertIgnoreDuplicate(order);
         if (rows == 0) {
@@ -341,6 +346,11 @@ public class OrderServiceImpl implements OrderService {
             User seller = userMap.get(o.getSellerId());
             vo.setBuyerNickname(buyer == null ? "（用户已注销）" : buyer.getNickname());
             vo.setSellerNickname(seller == null ? "（用户已注销）" : seller.getNickname());
+
+            vo.setReceiverName(o.getReceiverName());
+            vo.setReceiverPhone(o.getReceiverPhone());
+            vo.setReceiverAddress(o.getReceiverAddress());
+            vo.setBuyerNote(o.getBuyerNote());
             return vo;
         }).toList();
     }

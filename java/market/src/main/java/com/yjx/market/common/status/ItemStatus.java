@@ -11,6 +11,13 @@ public enum ItemStatus {
     DRAFT("DRAFT", "草稿"),
     PENDING_AUDIT("PENDING_AUDIT", "待审核"),
     ON_SALE("ON_SALE", "在售"),
+    /**
+     * 交易中：有人下了单但还没确认收货。
+     * <p>
+     * 和 SOLD 必须分开——SOLD 表示「已经成交」，而 LOCKED 只是「被占了，
+     * 别人买不了」。如果下单就标 SOLD，买家还没付款时卖家会以为钱到手了。
+     */
+    LOCKED("LOCKED", "交易中"),
     OFF_SALE("OFF_SALE", "已下架"),
     SOLD("SOLD", "已售出"),
     REJECTED("REJECTED", "已驳回");

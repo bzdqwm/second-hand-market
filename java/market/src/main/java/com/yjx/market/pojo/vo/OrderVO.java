@@ -49,6 +49,15 @@ public class OrderVO {
 
     private String sellerNickname;
 
+    // ---- 收货信息（卖家发货要用，买家自己也要能回看） ----
+    private String receiverName;
+
+    private String receiverPhone;
+
+    private String receiverAddress;
+
+    private String buyerNote;
+
     /**
      * 当前用户在this订单里的角色：BUYER / SELLER。
      * 前端按它决定显示「付款/取消」还是「发货」——不用自己比对 id。
