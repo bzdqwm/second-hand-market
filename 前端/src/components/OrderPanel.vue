@@ -9,7 +9,6 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   getBoughtOrders,
   getSoldOrders,
-  payOrder,
   shipOrder,
   confirmOrder,
   cancelOrder,
@@ -75,7 +74,8 @@ function actionsOf(order) {
   const out = []
   switch (order.status) {
     case 'UNPAID':
-      if (isBuyer) out.push({ key: 'pay', label: '付款', type: 'primary' })
+      // 「去付款」跳收银台，不在这里直接调接口——金额和收货信息得让用户看一遍
+      if (isBuyer) out.push({ key: 'pay', label: '去付款', type: 'primary' })
       out.push({ key: 'cancel', label: '取消订单', type: '' })
       break
     case 'PAID':
@@ -92,27 +92,30 @@ function actionsOf(order) {
 }
 
 const CONFIRM_TEXT = {
-  pay: '确认付款？这是模拟支付，不会真的扣钱。',
   ship: '确认已经发出去了吗？',
   confirm: '确认收到货了吗？确认后交易完成，商品会标记为已售出。',
   cancel: '确认取消这笔订单？商品会重新回到在售状态。'
 }
 
 const SUCCESS_TEXT = {
-  pay: '付款成功',
   ship: '已发货',
   confirm: '交易完成',
   cancel: '订单已取消'
 }
 
 const CALL = {
-  pay: payOrder,
   ship: shipOrder,
   confirm: confirmOrder,
   cancel: cancelOrder
 }
 
 async function doAction(order, key) {
+  // 付款要跳收银台，不在列表里直接调接口——用户需要看到金额、收货信息、支付方式
+  if (key === 'pay') {
+    router.push(`/pay/${order.orderId}`)
+    return
+  }
+
   if (actingId.value) return
   try {
     await ElMessageBox.confirm(CONFIRM_TEXT[key], '请确认', {

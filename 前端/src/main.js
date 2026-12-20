@@ -13,6 +13,7 @@ import AdminView from './views/AdminView.vue'
 import LoginView from './views/LoginView.vue'
 import SellView from './views/SellView.vue'
 import MyView from './views/MyView.vue'
+import PayView from './views/PayView.vue'
 import SettingsView from './views/SettingsView.vue'
 import UploadDemoView from './views/UploadDemoView.vue'
 import { getToken, getUser } from './utils/token'
@@ -66,6 +67,13 @@ const router = createRouter({
       name: 'sell',
       component: SellView,
       meta: { requiresAuth: true, title: '发布闲置' }
+    },
+    {
+      // 收银台：必须登录（订单只有买卖双方能看）
+      path: '/pay/:id',
+      name: 'pay',
+      component: PayView,
+      meta: { requiresAuth: true, title: '收银台' }
     },
     {
       // 商品详情：游客可看

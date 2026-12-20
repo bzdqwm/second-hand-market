@@ -1,13 +1,13 @@
 <script setup>
 // 商品详情页：图片轮播 + 信息区 + 卖家信息
 //
-// 「立即购买」会先弹确认框填收货信息，再真正下单；「下载 / 问答」按计划书先占位
+// 「立即购买」直接进收银台（/pay/new?itemId=xxx），收货信息和支付方式都在那儿填。
+// 「下载 / 问答」按计划书先占位。
 
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getItemDetail, changeItemStatus } from '../api/item'
-import { createOrder } from '../api/order'
 
 const route = useRoute()
 const router = useRouter()
@@ -16,32 +16,6 @@ const item = ref(null)
 const loading = ref(false)
 const failed = ref('')
 const statusLoading = ref(false)
-const buyLoading = ref(false)
-
-// ---- 下单确认弹窗 ----
-const buyDialog = ref(false)
-const buyFormRef = ref(null)
-// 收货信息存在 localStorage：同一个人下次买别的，不用再填一遍
-const RECEIVER_KEY = 'market.lastReceiver'
-const buyForm = reactive({
-  receiverName: '',
-  receiverPhone: '',
-  receiverAddress: '',
-  buyerNote: ''
-})
-
-const buyRules = {
-  receiverName: [{ required: true, message: '请填写收货人姓名', trigger: 'blur' }],
-  receiverPhone: [
-    { required: true, message: '请填写手机号', trigger: 'blur' },
-    { pattern: /^1[3-9]\d{9}$/, message: '手机号格式不正确', trigger: 'blur' }
-  ],
-  receiverAddress: [{ required: true, message: '请填写收货地址', trigger: 'blur' }]
-}
-
-// 幂等键：点「立即购买」那一刻生成一次，失败重试复用同一个。
-// 用普通变量而不是 ref —— 它不参与渲染，不需要响应式。
-let idemKey = null
 
 const STATUS_TEXT = {
   ON_SALE: '在售',
@@ -71,8 +45,6 @@ onMounted(load)
 async function load() {
   loading.value = true
   failed.value = ''
-  // 换了商品就换一把新锁：旧 key 对应的订单跟新商品没关系
-  idemKey = null
   try {
     item.value = await getItemDetail(route.params.id)
   } catch (e) {
@@ -84,73 +56,17 @@ async function load() {
   }
 }
 
-/** 生成幂等键。crypto.randomUUID 只在安全上下文（https / localhost）可用，兜个底 */
-function newIdemKey() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
-  }
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-}
-
-/** 点「立即购买」：先开弹窗填收货信息，不直接下单 */
+/**
+ * 点「立即购买」：直接进收银台。
+ * <p>
+ * 这里不下单——收货信息和支付方式都在收银台里填，确认无误才真正提交。
+ * 先下单再让用户填地址的话，用户填一半放弃，商品被白锁 15 分钟，别人买不了。
+ */
 function handleBuy() {
-  if (!canBuy.value || buyLoading.value) return
-
-  // 把上次填过的收货信息带出来（同一个人买第二件时不用重填）
-  try {
-    const saved = JSON.parse(localStorage.getItem(RECEIVER_KEY) || '{}')
-    buyForm.receiverName = saved.receiverName || ''
-    buyForm.receiverPhone = saved.receiverPhone || ''
-    buyForm.receiverAddress = saved.receiverAddress || ''
-  } catch {
-    // 存坏了就当没存过，不影响下单
-  }
-  buyForm.buyerNote = ''
-  buyDialog.value = true
+  if (!canBuy.value) return
+  router.push({ path: '/pay/new', query: { itemId: item.value.id } })
 }
 
-/** 弹窗里点「确认下单」 */
-async function submitBuy() {
-  if (!buyFormRef.value) return
-  const valid = await buyFormRef.value.validate().catch(() => false)
-  if (!valid) return
-
-  // 关键：只有第一次提交才生成 key。
-  // 请求失败重试时必须还是这同一个 key，否则数据库认不出「这是同一次下单」，
-  // 双击就会生成一堆订单。
-  if (!idemKey) {
-    idemKey = newIdemKey()
-  }
-
-  buyLoading.value = true
-  try {
-    const order = await createOrder({
-      itemId: item.value.id,
-      idemKey,
-      receiverName: buyForm.receiverName.trim(),
-      receiverPhone: buyForm.receiverPhone.trim(),
-      receiverAddress: buyForm.receiverAddress.trim(),
-      buyerNote: buyForm.buyerNote.trim() || null
-    })
-
-    // 记住收货信息，下次自动带出
-    localStorage.setItem(RECEIVER_KEY, JSON.stringify({
-      receiverName: buyForm.receiverName.trim(),
-      receiverPhone: buyForm.receiverPhone.trim(),
-      receiverAddress: buyForm.receiverAddress.trim()
-    }))
-
-    buyDialog.value = false
-    ElMessage.success(`下单成功，订单号 ${order.orderNo}`)
-    // 直接去「我买到的」——下单之后用户下一步就是付款，
-    // 留在详情页看一个「交易中」的按钮没有任何用处
-    router.push({ path: '/my', query: { tab: 'bought' } })
-  } catch (e) {
-    // 错误提示由拦截器统一弹；保留 idemKey，用户重试还是同一次下单
-  } finally {
-    buyLoading.value = false
-  }
-}
 
 async function toggleStatus() {
   const target = item.value.status === 'ON_SALE' ? 'OFF_SALE' : 'ON_SALE'
@@ -244,7 +160,6 @@ function fmtPrice(v) {
               type="primary"
               size="large"
               class="act-main"
-              :loading="buyLoading"
               :disabled="!canBuy"
               @click="handleBuy"
             >
@@ -264,50 +179,6 @@ function fmtPrice(v) {
         <p class="desc">{{ item.description || '卖家没有填写描述' }}</p>
       </div>
     </template>
-
-    <!-- 下单确认：收货信息是必填的，没地址卖家发不了货 -->
-    <el-dialog v-model="buyDialog" title="确认下单" width="460px" :close-on-click-modal="false">
-      <div class="buy-item">
-        <span class="buy-item-title">{{ item?.title }}</span>
-        <span class="buy-item-price">¥{{ fmtPrice(item?.price) }}</span>
-      </div>
-
-      <el-form ref="buyFormRef" :model="buyForm" :rules="buyRules" label-width="76px">
-        <el-form-item label="收货人" prop="receiverName">
-          <el-input v-model="buyForm.receiverName" maxlength="50" placeholder="真实姓名" />
-        </el-form-item>
-        <el-form-item label="手机号" prop="receiverPhone">
-          <el-input v-model="buyForm.receiverPhone" maxlength="11" placeholder="11 位手机号" />
-        </el-form-item>
-        <el-form-item label="收货地址" prop="receiverAddress">
-          <el-input
-            v-model="buyForm.receiverAddress"
-            type="textarea"
-            :rows="2"
-            maxlength="200"
-            show-word-limit
-            placeholder="省市区 + 详细地址"
-          />
-        </el-form-item>
-        <el-form-item label="留言">
-          <el-input
-            v-model="buyForm.buyerNote"
-            type="textarea"
-            :rows="2"
-            maxlength="200"
-            show-word-limit
-            placeholder="选填，比如什么时候方便收货"
-          />
-        </el-form-item>
-      </el-form>
-
-      <p class="buy-tip">提交后商品会为你锁定，请在 15 分钟内完成付款，超时订单会自动取消。</p>
-
-      <template #footer>
-        <el-button @click="buyDialog = false">再想想</el-button>
-        <el-button type="primary" :loading="buyLoading" @click="submitBuy">确认下单</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
@@ -439,39 +310,6 @@ function fmtPrice(v) {
   color: var(--text-faint);
 }
 
-/* ---------- 下单确认弹窗 ---------- */
-.buy-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-sm);
-  margin-bottom: var(--space-md);
-  padding: 10px 12px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-page);
-}
-
-.buy-item-title {
-  font-size: 13px;
-  color: var(--text-main);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.buy-item-price {
-  flex-shrink: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: #e6a23c;
-}
-
-.buy-tip {
-  margin: 0;
-  font-size: 12px;
-  color: var(--text-muted);
-  line-height: 1.6;
-}
 
 /* 描述 */
 .desc-card {
