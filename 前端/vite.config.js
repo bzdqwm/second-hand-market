@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+﻿import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
 // Vite 配置
@@ -22,6 +22,13 @@ export default defineConfig({
       '/api': {
         target: 'http://localhost:8082',
         changeOrigin: true
+      },
+      // WebSocket 也要代理，否则前端连 ws://localhost:5173/ws/chat 会 404。
+      // ws: true 是必须的——Vite 收到握手请求后要把它转发成 WebSocket 升级，
+      // 不加这个参数只会当成普通 HTTP 请求转过去，后端直接拒绝。
+      '/ws': {
+        target: 'ws://localhost:8082',
+        ws: true
       }
     }
   }

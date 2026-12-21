@@ -8,9 +8,16 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getItemDetail, changeItemStatus } from '../api/item'
+import { getUser } from '../utils/token'
+import ChatDrawer from '../components/ChatDrawer.vue'
 
 const route = useRoute()
 const router = useRouter()
+
+/** 当前登录用户，用来判断「要不要跳登录」 */
+const user = ref(getUser())
+/** 聊天抽屉开关 */
+const chatVisible = ref(false)
 
 const item = ref(null)
 const loading = ref(false)
@@ -67,6 +74,20 @@ function handleBuy() {
   router.push({ path: '/pay/new', query: { itemId: item.value.id } })
 }
 
+/**
+ * 点「联系卖家」：打开聊天抽屉。
+ *
+ * 未登录直接踢去登录页——聊天必须知道你是谁，否则消息没法归属。
+ * 自己的商品不显示这个按钮（见模板里的 v-if）。
+ */
+function handleContactSeller() {
+  if (!user.value) {
+    ElMessage.info('登录后才能和卖家聊天')
+    router.push({ path: '/login', query: { redirect: route.fullPath } })
+    return
+  }
+  chatVisible.value = true
+}
 
 async function toggleStatus() {
   const target = item.value.status === 'ON_SALE' ? 'OFF_SALE' : 'ON_SALE'
@@ -165,13 +186,25 @@ function fmtPrice(v) {
             >
               {{ item.status === 'ON_SALE' ? '立即购买' : statusText }}
             </el-button>
+            <!-- 联系卖家：二手交易真正要问的（划痕、能不能便宜、能不能面交）
+                 都是描述里没写的，只能问人。入口必须显眼 -->
+            <el-button v-if="!item.owner" size="large" @click="handleContactSeller">
+              联系卖家
+            </el-button>
             <el-button size="large" @click="placeholder('下载')">下载</el-button>
-            <el-button size="large" @click="placeholder('问答')">问答</el-button>
           </div>
           <p v-if="item.owner" class="actions-hint">这是你发布的商品，不能购买自己的商品</p>
-          <p v-else class="actions-hint">下载、问答能力按计划书在后续 Step 实现</p>
+          <p v-else class="actions-hint">有任何疑问可以直接联系卖家，别脱离平台私下交易</p>
         </div>
       </div>
+
+      <!-- 聊天抽屉：点「联系卖家」打开 -->
+      <ChatDrawer
+        v-model:visible="chatVisible"
+        :item-id="item?.id ?? null"
+        :title="item?.seller?.nickname || '卖家'"
+        :subtitle="item?.title || ''"
+      />
 
       <!-- 描述 -->
       <div class="desc-card">

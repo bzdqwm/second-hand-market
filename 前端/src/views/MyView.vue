@@ -1,15 +1,17 @@
 <script setup>
-// 「我的」页：三个 Tab
+// 「我的」页：四个 Tab
 //   我发布的 —— 商品管理入口
 //   我买到的 —— 付款 / 取消 / 确认收货
 //   我卖出的 —— 发货 / 取消
+//   聊天     —— 和买家/卖家的对话，按商品分
 //
-// 为什么订单要放在这页而不是单独开页面：三个 Tab 都是「我的东西」，
-// 用户脑子里的入口只有一个，拆成三个菜单项反而更难找。
+// 为什么都放在这页而不是单独开页面：这些 Tab 都是「我的东西」，
+// 用户脑子里的入口只有一个，拆成多个菜单项反而更难找。
 import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import MyItemsPanel from '../components/MyItemsPanel.vue'
 import OrderPanel from '../components/OrderPanel.vue'
+import ChatPanel from '../components/ChatPanel.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -17,7 +19,8 @@ const router = useRouter()
 const TABS = [
   { key: 'items', label: '我发布的' },
   { key: 'bought', label: '我买到的' },
-  { key: 'sold', label: '我卖出的' }
+  { key: 'sold', label: '我卖出的' },
+  { key: 'chat', label: '聊天' }
 ]
 
 // Tab 状态同步到 URL query，刷新后还停在原来那个 Tab
@@ -54,9 +57,10 @@ watch(
 
       <el-tabs v-model="activeTab" class="my-tabs">
         <el-tab-pane v-for="t in TABS" :key="t.key" :label="t.label" :name="t.key">
-          <!-- 用 key 强制切换时重建：三个面板的数据源不一样，
+          <!-- 用 key 强制切换时重建：各个面板的数据源不一样，
                保留旧实例会让上一个 Tab 的列表闪一下 -->
           <MyItemsPanel v-if="t.key === 'items'" :key="'items'" />
+          <ChatPanel v-else-if="t.key === 'chat'" :key="'chat'" />
           <OrderPanel v-else :key="t.key" :role="t.key" />
         </el-tab-pane>
       </el-tabs>
