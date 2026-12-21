@@ -48,6 +48,12 @@ export async function refreshUnread() {
   }
 }
 
+/** 从列表里找出这条会话的对端昵称，找不到就退回「新消息」 */
+function otherName(sessionId) {
+  const s = state.sessions.find((x) => x.id === sessionId)
+  return s?.otherNickname || '新消息'
+}
+
 /**
  * 启动实时订阅。
  *
@@ -68,12 +74,27 @@ export function startChatRealtime() {
     // 红点 +1：服务端推来的都是「别人发给我的」，直接加
     state.unreadTotal += 1
 
-    // 顺便更新列表里对应会话的摘要，这样打开列表是最新的，不用等刷新
-    const target = state.sessions.find((s) => s.id === msg.sessionId)
-    if (target) {
+    // 同步更新列表里对应的那条会话，并把它的摘要换成新消息。
+    //
+    // 三件事都必须在本地做，不能等刷新：
+    //   ① 摘要要变成最新那条（否则列表上还是旧内容）
+    //   ② 未读数要 +1（否则点进去之前看不出有未读）
+    //   ③ 位置要挪到最上面（列表本来就是按最近聊过排序的）
+    //
+    // 为什么用 splice + unshift 而不是改完再 sort：数组是响应式的，
+    // sort 是原地重排，Vue 能侦测到，但每次收到消息都全量排序没必要——
+    // 新消息对应的会话必然是最新的，直接挪到 0 位就够了。
+    const idx = state.sessions.findIndex((s) => s.id === msg.sessionId)
+    if (idx >= 0) {
+      const [target] = state.sessions.splice(idx, 1)
       target.lastMsgContent = msg.content
       target.lastMsgTime = msg.createTime
       target.unread = (target.unread || 0) + 1
+      state.sessions.unshift(target)
+    } else {
+      // 列表里没有这条会话：说明是第一句话（之前没聊过），本地拼不出来，
+      // 只能去服务端拉一次全量。这种情况一条会话只发生一次，代价可接受。
+      refreshUnread()
     }
 
     // 页面不在聊天 Tab 上时弹一条轻提示。
@@ -82,7 +103,7 @@ export function startChatRealtime() {
       location.pathname === '/my' && new URLSearchParams(location.search).get('tab') === 'chat'
     if (!onChatTab) {
       ElNotification({
-        title: target?.otherNickname || '新消息',
+        title: otherName(msg.sessionId),
         message: msg.content,
         type: 'info',
         duration: 3500,
