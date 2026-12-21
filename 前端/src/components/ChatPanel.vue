@@ -4,14 +4,17 @@
 // 买家和卖家身份的会话都在同一个列表里——用户脑子里的入口只有一个「聊天」，
 // 拆成「我买到的聊天」「我卖出的聊天」反而更难找。
 // 会话前面会用小标签标出「买家」还是「卖家」，点进去就知道自己在跟谁、聊哪件货。
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { getChatSessions } from '../api/chat'
+import { chatState, refreshUnread } from '../utils/chatStore'
 import ChatDrawer from './ChatDrawer.vue'
 
 const router = useRouter()
 
-const rows = ref([])
+// 直接读全局状态，不自己再存一份。
+// 好处：右侧菜单的红点和这里的列表永远是同一份数据，不会出现
+// 「列表已经未读清零了，右边红点还挂着」这种不一致。
+const rows = computed(() => chatState.sessions)
 const loading = ref(false)
 
 // 抽屉状态
@@ -21,9 +24,7 @@ const activeSession = ref(null)
 async function load() {
   loading.value = true
   try {
-    rows.value = await getChatSessions()
-  } catch (e) {
-    rows.value = []
+    await refreshUnread()
   } finally {
     loading.value = false
   }
@@ -36,9 +37,14 @@ function open(row) {
   drawerVisible.value = true
 }
 
-/** 抽屉关掉后刷新一次列表：刚才看过的那条未读应该清零了 */
+/**
+ * 抽屉关掉后重算未读。
+ *
+ * 为什么不是本地把这个会话的 unread 置 0：抽屉打开时后端会把消息标已读，
+ * 以服务端返回的为准才不会算错（比如抽屉打开但一条都没看就关了）。
+ */
 function onDrawerClose() {
-  load()
+  refreshUnread()
 }
 
 function goItem(row) {

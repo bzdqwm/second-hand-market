@@ -6,6 +6,7 @@ import { ElMessage } from 'element-plus'
 import { getToken, getUser, setUser, clearAuth } from './utils/token'
 import { getMe } from './api/user'
 import SideMenu from './components/SideMenu.vue'
+import { startChatRealtime, stopChatRealtime, refreshUnread } from './utils/chatStore'
 
 const route = useRoute()
 const router = useRouter()
@@ -20,12 +21,30 @@ function refreshUser() {
 // 两个刷新时机：
 //   ① 路由变化（登录成功会跳路由、退出也会跳）
 //   ② 设置页保存资料后派发的自定义事件（不跳路由也要立刻变）
-watch(() => route.fullPath, refreshUser)
+watch(() => route.fullPath, () => {
+  refreshUser()
+  syncChatSession()
+})
 onMounted(() => {
   window.addEventListener('market:user-updated', refreshUser)
   syncFromServer()
+  syncChatSession()
 })
 onBeforeUnmount(() => window.removeEventListener('market:user-updated', refreshUser))
+
+/**
+ * 登录状态变了就同步聊天连接。
+ *
+ * startChatRealtime 自己幂等（内部有 started 标志），所以路由每次变化都调也不会重复订阅。
+ * 退出登录必须 stop，否则上一个账号的消息会推到新登录的人头上。
+ */
+function syncChatSession() {
+  if (getToken()) {
+    startChatRealtime()
+  } else {
+    stopChatRealtime()
+  }
+}
 
 /**
  * 进站时用服务端数据覆盖本地缓存。
@@ -76,6 +95,8 @@ function onUserCommand(cmd) {
 
 function logout() {
   clearAuth()
+  // 断开聊天连接并清空未读数，否则换账号后红点会挂上一个账号的数
+  stopChatRealtime()
   ElMessage.success('已退出登录')
   router.push('/login')
 }

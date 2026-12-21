@@ -1,22 +1,25 @@
 <script setup>
 // 右侧悬浮快捷菜单（参考闲鱼右侧竖排那一条）
 //
-// 只有「卖闲置」有交互，其余按钮先占位：有样子、点了不响应。
-// 以后要做哪个，就把 noops 里对应项移到可点击列表里。
+// 「卖闲置」和「消息」可点，其余按钮先占位：有样子、点了不响应。
+// 以后要做哪个，就把 placeholders 里对应项移到可点击列表里。
 
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getToken } from '../utils/token'
+import { chatState } from '../utils/chatStore'
 
 const router = useRouter()
 
 // 暂时无功能的入口（点击无反应）
 const placeholders = [
-  { key: 'msg', label: '消息', d: 'M4 5h16v11H9l-5 4V5z' },
   { key: 'app', label: 'APP', d: 'M8 3h8v18H8z M11 18h2' },
   { key: 'feedback', label: '反馈', d: 'M6 3v18 M6 4h11l-2.5 4L17 12H6' },
   { key: 'service', label: '客服', d: 'M5 13v-1a7 7 0 0 1 14 0v1 M3 13h3v5H4a1 1 0 0 1-1-1v-4z M21 13h-3v5h2a1 1 0 0 0 1-1v-4z' }
 ]
+
+/** 未读超过 99 就不再显示具体数字，避免把红点撑成一条 */
+const badgeText = (n) => (n > 99 ? '99+' : String(n))
 
 function goSell() {
   if (getToken()) {
@@ -26,11 +29,21 @@ function goSell() {
     router.push({ path: '/login', query: { redirect: '/sell' } })
   }
 }
+
+/** 点「消息」：进「我的 → 聊天」，那里有全部会话，最新的排最前 */
+function goMessages() {
+  if (!getToken()) {
+    ElMessage.info('请先登录后再查看消息')
+    router.push({ path: '/login', query: { redirect: '/my?tab=chat' } })
+    return
+  }
+  router.push({ path: '/my', query: { tab: 'chat' } })
+}
 </script>
 
 <template>
   <aside class="side-menu">
-    <!-- 唯一可点的：卖闲置 -->
+    <!-- 卖闲置 -->
     <button class="side-item side-btn" title="发闲置" @click="goSell">
       <span class="sell-badge">
         <svg class="side-icon icon-in-badge" viewBox="0 0 24 24" aria-hidden="true">
@@ -39,6 +52,21 @@ function goSell() {
         </svg>
       </span>
       <span class="side-label">卖闲置</span>
+    </button>
+
+    <div class="side-divider"></div>
+
+    <!-- 消息：有未读时右上角挂红点 -->
+    <button class="side-item side-btn" title="我的消息" @click="goMessages">
+      <span class="msg-icon-wrap">
+        <svg class="side-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 5h16v11H9l-5 4V5z" />
+        </svg>
+        <span v-if="chatState.unreadTotal > 0" class="msg-badge">
+          {{ badgeText(chatState.unreadTotal) }}
+        </span>
+      </span>
+      <span class="side-label">消息</span>
     </button>
 
     <div class="side-divider"></div>
@@ -123,6 +151,35 @@ function goSell() {
   font-size: 11px;
   line-height: 1;
   white-space: nowrap;
+}
+
+/* 消息图标外面套一层，用来定位红点 */
+.msg-icon-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 21px;
+  height: 21px;
+}
+
+/* 未读红点：右上角，和图标有一点重叠更像聊天软件的做法 */
+.msg-badge {
+  position: absolute;
+  top: -6px;
+  left: 12px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: #ff4d4f;
+  color: #fff;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  white-space: nowrap;
+  /* 白边让红点在浅色背景上也看得清 */
+  box-shadow: 0 0 0 1.5px var(--bg-card);
 }
 
 /* 可点的那个 */
