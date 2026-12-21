@@ -27,6 +27,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -73,6 +75,8 @@ public class ChatServiceImpl implements ChatService {
         session.setItemId(itemId);
         session.setBuyerId(userId);
         session.setSellerId(item.getSellerId());
+        // 同 ChatMessage.createTime：数据库默认值不会回读到实体上，自己赋
+        session.setCreateTime(LocalDateTime.now());
         try {
             sessionMapper.insert(session);
             log.info("新建会话：sessionId={}, itemId={}, buyerId={}", session.getId(), itemId, userId);
@@ -235,6 +239,12 @@ public class ChatServiceImpl implements ChatService {
         // 命中引流词只打标记，不拦。为什么要提示而不是拦截，见类末尾的注释
         msg.setFlagged(sensitiveFilter.hit(content) ? 1 : 0);
         msg.setIsRead(0);
+        // 必须自己赋时间，不能指望数据库的 DEFAULT CURRENT_TIMESTAMP：
+        // 那条默认值只在数据库内部生效，MyBatis 不会回读它，
+        // 于是接口返回给前端的 createTime 是 null，前端拿到的时间就是空的。
+        // withNano(0) 是为了和库里的精度对齐：DATETIME 只到秒，
+        // 不抹掉纳秒的话，同一条消息「刚发出」和「之后从库里查」返回的时间会不一样。
+        msg.setCreateTime(LocalDateTime.now().withNano(0));
 
         messageMapper.insertIgnoreDuplicate(msg);
 
@@ -245,10 +255,23 @@ public class ChatServiceImpl implements ChatService {
         // 可靠的信号是自增主键有没有被回填：真的插进去了才有 id。
         if (msg.getId() == null) {
             // 幂等键重复：用户双击 / 重试。返回已有的那条，让对方不会收到两遍
-            ChatMessage exist = messageMapper.selectOne(new LambdaQueryWrapper<ChatMessage>()
-                    .eq(ChatMessage::getSessionId, sessionId)
-                    .eq(ChatMessage::getClientMsgId, dto.getClientMsgId())
-                    .last("LIMIT 1"));
+            //
+            // 但这里有个并发窗口：如果同一个 clientMsgId 的两条请求几乎同时到达，
+            // 先到那条的事务可能还没提交，这里会查不到（未提交对其他事务不可见）。
+            // 直接抛「发送失败」的话，用户看到失败、其实消息已经发出去了，
+            // 再点一次才成功——所以查不到时短暂重试几次，别把并发当成失败。
+            ChatMessage exist = null;
+            for (int attempt = 0; attempt < 4 && exist == null; attempt++) {
+                exist = messageMapper.selectOne(new LambdaQueryWrapper<ChatMessage>()
+                        .eq(ChatMessage::getSessionId, sessionId)
+                        .eq(ChatMessage::getClientMsgId, dto.getClientMsgId())
+                        .last("LIMIT 1"));
+                if (exist == null && attempt < 3) {
+                    // 让出 40ms 等对方事务提交。这里不能用 Thread.sleep（会响应中断、
+                    // 还得处理 InterruptedException），parkNanos 是纯等待、不抛异常
+                    LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(40));
+                }
+            }
             if (exist == null) {
                 throw new BusinessException(ResultCode.BUSINESS_ERROR, "消息发送失败，请重试");
             }

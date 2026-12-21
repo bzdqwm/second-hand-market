@@ -162,17 +162,19 @@ async function handleSend() {
   scrollToBottom()
 
   try {
-    // 优先 WebSocket：延迟最低。发不出去（连接断了）再退回 REST
-    const ok = chatSocket.send({ sessionId: curSessionId.value, content: text, clientMsgId })
-    if (ok) {
-      // 服务端会回 SENT，或者直接返回真消息。这里简单起见用 REST 拿一次正确结果，
-      // 保证 flagged / flagTip 是后端算的，前端不自己猜敏感词
-      const saved = await sendChatMessage(curSessionId.value, text, clientMsgId)
-      replaceTemp(temp, saved)
-    } else {
-      const saved = await sendChatMessage(curSessionId.value, text, clientMsgId)
-      replaceTemp(temp, saved)
-    }
+    // 发送只走 REST 这一条路。
+    //
+    // 这里曾经踩过一个坑：先 ws.send() 再调 REST，想把「低延迟」和「拿到后端算好的
+    // flagged」两者都要。结果两条通道同时发同一条消息，服务端唯一键挡住第二条，
+    // 而第一条的事务还没提交、查不到，于是 REST 那条报「发送失败」——
+    // 用户看到失败提示，其实消息已经发出去了，再点一次才显示成功。
+    //
+    // 为什么不改成「只走 WebSocket」：WebSocket 发送是发射后不管，
+    // 丢包、连接假死都感知不到；HTTP 有明确的成功/失败响应，报错可依赖。
+    // 聊天场景下这点延迟差异无感，可靠性更重要。
+    // WebSocket 只负责「收」——别人发来的消息实时推过来。
+    const saved = await sendChatMessage(curSessionId.value, text, clientMsgId)
+    replaceTemp(temp, saved)
   } catch (e) {
     // 发失败了，把草稿还给用户，别让人白打半天字
     messages.value = messages.value.filter((m) => m.id !== temp.id)
