@@ -196,6 +196,53 @@ CREATE TABLE IF NOT EXISTS ai_call_log (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = 'AI 调用日志表';
 
 -- ------------------------------------------------------------
+-- 10. 聊天会话表：一个商品 + 一个买家 = 一个会话（闲鱼式）
+-- ------------------------------------------------------------
+-- 为什么按商品而不是按人建会话：
+--   买家可能同时问同一个卖家的三件货，按人会话的话三段对话糊在一起，
+--   分不清在聊哪件。按商品建，点开某件货的聊天就只看这件货的对话。
+-- 为什么唯一键是 (item_id, buyer_id) 而不是带上 seller_id：
+--   一件商品只有一个卖家，商品 id + 买家 id 已经能唯一确定一段对话；
+--   seller_id 存下来只是为了避免每次查会话都要 join 商品表。
+CREATE TABLE IF NOT EXISTS chat_session (
+    id               BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    item_id          BIGINT       NOT NULL                COMMENT '商品 ID',
+    buyer_id         BIGINT       NOT NULL                COMMENT '买家 ID',
+    seller_id        BIGINT       NOT NULL                COMMENT '卖家 ID',
+    last_msg_content VARCHAR(200) DEFAULT NULL            COMMENT '最后一条消息摘要，会话列表直接显示，省一次 join',
+    last_msg_time    DATETIME     DEFAULT NULL            COMMENT '最后一条消息时间，会话列表按它倒序排',
+    create_time      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '会话创建时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_item_buyer (item_id, buyer_id),
+    KEY idx_buyer (buyer_id),
+    KEY idx_seller (seller_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '聊天会话表';
+
+-- ------------------------------------------------------------
+-- 11. 聊天消息表
+-- ------------------------------------------------------------
+-- 注意几个字段不是随便加的：
+--   client_msg_id —— 幂等键。用户双击发送、或网络重试时前端复用同一个值，
+--                   唯一索引直接挡住重复插入，和下单的 idem_key 一个思路。
+--   flagged       —— 命中「微信/wx/QQ/支付宝」这类词的标记。按需求是【只提示不拦截】，
+--                   消息照常存、照常发，前端看到 flagged=1 就在上方弹提示条。
+--   is_read       —— 未读红点靠它算，不额外加冗余计数字段，
+--                   会话列表用一次 GROUP BY 就能把所有人的未读数查出来。
+CREATE TABLE IF NOT EXISTS chat_message (
+    id            BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    session_id    BIGINT        NOT NULL                COMMENT '会话 ID',
+    sender_id     BIGINT        NOT NULL                COMMENT '发送人 ID',
+    content       VARCHAR(1000) NOT NULL                COMMENT '消息内容',
+    client_msg_id VARCHAR(64)   NOT NULL                COMMENT '前端生成的幂等键，防重复发送',
+    flagged       TINYINT       NOT NULL DEFAULT 0      COMMENT '1=命中敏感词，仅用于前端提示，不拦截',
+    is_read       TINYINT       NOT NULL DEFAULT 0      COMMENT '1=对方已读',
+    create_time   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '发送时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_client_msg (session_id, client_msg_id),
+    KEY idx_session (session_id, id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '聊天消息表';
+
+-- ------------------------------------------------------------
 -- 初始化数据：二级类目
 -- ------------------------------------------------------------
 INSERT IGNORE INTO category (id, parent_id, name, sort) VALUES
