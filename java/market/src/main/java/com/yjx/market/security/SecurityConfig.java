@@ -74,6 +74,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/item/list", "/api/item/*").permitAll()
                         // AI 类目识别：发布页要用，游客也可能预览，公开
                         .requestMatchers(HttpMethod.POST, "/api/ai/category").permitAll()
+                        // WebSocket 握手：这里必须放行，但【不代表没有鉴权】——
+                        // Security 的过滤器链只管 HTTP，升级成 WebSocket 后的帧它管不到。
+                        // 真正的 token 校验在 JwtHandshakeInterceptor 里，验不过直接拒绝握手。
+                        .requestMatchers("/ws/**").permitAll()
                         // 管理后台：必须 ADMIN
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         // 其余全部需要登录

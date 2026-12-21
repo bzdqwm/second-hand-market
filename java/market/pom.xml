@@ -37,6 +37,14 @@
             <artifactId>spring-boot-starter-validation</artifactId>
         </dependency>
 
+        <!-- WebSocket：买卖双方聊天靠它推送，REST 做不到「服务端主动发」
+             注意这个 starter 只引入了 websocket 协议支持，不带 STOMP/SockJS，
+             我们用的是原生 WebSocketHandler，前端直接 new WebSocket() 就能连 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-websocket</artifactId>
+        </dependency>
+
         <!-- 认证鉴权 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
