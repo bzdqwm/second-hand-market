@@ -86,9 +86,6 @@ function timeText(t) {
       <div class="conv-main">
         <div class="conv-top">
           <span class="conv-name">{{ row.otherNickname || '用户' }}</span>
-          <span class="conv-tag" :class="row.iAmBuyer ? 'tag-buy' : 'tag-sell'">
-            {{ row.iAmBuyer ? '买家' : '卖家' }}
-          </span>
           <span class="conv-time">{{ timeText(row.lastMsgTime) }}</span>
         </div>
         <div class="conv-item">{{ row.itemTitle }}</div>
@@ -174,23 +171,6 @@ function timeText(t) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.conv-tag {
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 3px;
-  flex-shrink: 0;
-}
-
-.tag-buy {
-  color: #d06a1f;
-  background: #fdf1e6;
-}
-
-.tag-sell {
-  color: #2f7d4f;
-  background: #eaf6ee;
 }
 
 .conv-time {
