@@ -1,4 +1,4 @@
-﻿"""智能找货（Step 19）：LangGraph 编排 + 五节点实现。
+"""智能找货（Step 19）：LangGraph 编排 + 五节点实现。
 
 ## 为什么要 LangGraph
 
@@ -772,7 +772,10 @@ ANSWER_PROMPT = """你是二手交易平台的找货助手。根据筛选结果�
 3. **不承诺性能**：可以说「按配置推断能跑」，不能说「肯定能跑」「绝对没问题」。
 4. 「描述没提相关参数」的商品要**明确指出来**让用户问卖家，但**不要因此否定它**——
    描述写得少是卖家的事，不是商品不行。
-5. 分档推荐时按 💰 入门 / 中端 / 高端 说，每档说清楚「适合什么人」。
+5. 分档推荐时**直接用价格区间当小标题**（如「1500–2200 元」），
+   **不许写「入门 / 中端 / 高端」**——那是主观评价，谁算入门没标准，
+   而且买到「入门档」的人会觉得被看低了。区间是客观事实，用户自己对得上预算。
+   每档说清楚「适合什么人」。
 6. **开头永远不要说「没找到」「抱歉」「无法」这类灭自己的话。**
    有候选就说「找到 N 件」或「筛出 N 件」；一件都没有就说「这次没筛出对得上的」，
    然后马上给可操作的建议（换关键词 / 放宽预算 / 关注上新）。
@@ -862,6 +865,11 @@ def _split_tiers(candidates: list[Candidate]) -> list[dict[str, Any]]:
     为什么不是「直接给最好的 3 个」：用户没说预算时，
     「哪个最合适」根本说不清——便宜的和贵的满足的是不同需求。
     分档是给「差异」，不是给「排名」。
+
+    为什么用价格区间当档名，而不是「入门/中端/高端」：
+    入门/中端/高端是**主观评价**，谁算入门谁算高端没有客观标准，
+    而且容易让买到「入门档」的人觉得被看低了。直接标区间是客观事实，
+    用户自己就能对上自己的预算。
     """
     priced = [c for c in candidates if c.price and c.price > 0]
     if len(priced) < SPLIT_MIN_COUNT:
@@ -877,10 +885,9 @@ def _split_tiers(candidates: list[Candidate]) -> list[dict[str, Any]]:
     ordered = sorted(priced, key=lambda c: c.price)
 
     size = math.ceil(n / tier_count)
-    labels = ["💰 入门", "💰 中端", "💰 高端"][:tier_count]
 
     tiers = []
-    for i, label in enumerate(labels):
+    for i in range(tier_count):
         chunk = ordered[i * size:(i + 1) * size]
         if not chunk:
             continue
@@ -888,10 +895,12 @@ def _split_tiers(candidates: list[Candidate]) -> list[dict[str, Any]]:
         # 直接塞进 SSE 帧会让 json.dumps 抛「Object of type Decimal is not
         # JSON serializable」，结果是文案正常出、但它后面那帧 result 挂掉，
         # 前端只看到「0 件商品」——排查起来极具迷惑性。
+        lo, hi = float(chunk[0].price), float(chunk[-1].price)
+        label = f"{lo:.0f} 元" if lo == hi else f"{lo:.0f}–{hi:.0f} 元"
         tiers.append({
             "label": label,
-            "min_price": float(chunk[0].price),
-            "max_price": float(chunk[-1].price),
+            "min_price": lo,
+            "max_price": hi,
             "count": len(chunk),
             "item_ids": [c.item_id for c in chunk],
         })
@@ -956,9 +965,7 @@ async def node_answer(state: GuideState) -> GuideState:
         for t in tiers:
             ids = t["item_ids"]
             names = "、".join(_title_of(i, texts, details) for i in ids)
-            tier_lines.append(
-                f"{t['label']}（{t['min_price']:.0f}~{t['max_price']:.0f} 元，{t['count']} 件）：{names}"
-            )
+            tier_lines.append(f"{t['label']}（{t['count']} 件）：{names}")
         result_block = "\n".join(tier_lines) + "\n\n明细：\n" + result_block
 
     if state.get("notice"):
