@@ -149,7 +149,7 @@ defineExpose({ start, stop })
     <div class="guide-input">
       <el-input
         v-model="input"
-        placeholder="一句话说清楚你要什么，比如「预算 2000 能打英雄联盟的笔记本」"
+        placeholder="说说你想找什么，比如「3000 以内能玩原神的手机」"
         size="large"
         :disabled="running"
         clearable
@@ -194,9 +194,12 @@ defineExpose({ start, stop })
       </div>
     </div>
 
-    <!-- 空态 -->
+    <!-- 空态：相当于线下导购迎上来那句「想找点什么？」
+         这里不放「点击开始搜索」这种系统提示，那太像工具了 -->
     <div v-if="!answer && !running" class="empty">
-      输入需求后，这里会显示 AI 帮你找的结果
+      <p class="empty-lead">想淘点什么？说说你的需求就行 ✨</p>
+      <p class="empty-example">比如「3000 以内能玩原神的手机」「500 左右收个机械键盘」</p>
+      <p class="empty-tip">说得越具体，我筛得越准——预算、型号、主要用途都可以提。</p>
     </div>
   </div>
 </template>
@@ -259,9 +262,25 @@ defineExpose({ start, stop })
 
 .empty {
   margin-top: var(--space-md);
-  font-size: 13px;
-  color: var(--text-faint);
   line-height: 1.7;
+}
+
+.empty-lead {
+  margin: 0 0 6px;
+  font-size: 15px;
+  color: var(--text-main);
+}
+
+.empty-example {
+  margin: 0 0 4px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.empty-tip {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-faint);
 }
 
 /* ---------- 商品卡片 ---------- */
