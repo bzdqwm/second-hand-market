@@ -1,4 +1,4 @@
-"""智能找货（Step 19）：LangGraph 编排 + 五节点实现。
+﻿"""智能找货（Step 19）：LangGraph 编排 + 五节点实现。
 
 ## 为什么要 LangGraph
 
@@ -389,8 +389,17 @@ async def _vector_recall(parsed: dict[str, Any]) -> list[Candidate]:
         bmin = parsed.get("budget_min")
         if bmin and price is not None and price < bmin:
             continue
-        out.append(Candidate(item_id=item_id, price=price, status=status,
-                             similarity=sim, from_vector=True))
+        # price 从 pgvector 的 numeric 列取出来是 Decimal。
+        # 一律在这里转成 float：Candidate.price 声明的是 float，下游（排序、
+        # 分档、拼文案、SSE 帧）全按 float 处理。Decimal 漏到 json.dumps 里
+        # 会直接抛错，而且报错点在很远的地方，很难联想到是这里。
+        out.append(Candidate(
+            item_id=item_id,
+            price=float(price) if price is not None else None,
+            status=status,
+            similarity=sim,
+            from_vector=True,
+        ))
     return out
 
 
@@ -593,7 +602,7 @@ async def node_search(state: GuideState) -> GuideState:
                         continue
                     if item_id not in candidate_map:
                         candidate_map[item_id] = Candidate(
-                            item_id=item_id, price=price, status=status,
+                            item_id=item_id, price=float(price) if price is not None else None, status=status,
                             similarity=sim, from_clue_feature=True,
                         )
                     else:
@@ -615,7 +624,7 @@ async def node_search(state: GuideState) -> GuideState:
                     continue
                 if item_id not in candidate_map:
                     candidate_map[item_id] = Candidate(
-                        item_id=item_id, price=price, status=status,
+                        item_id=item_id, price=float(price) if price is not None else None, status=status,
                     )
                 c = candidate_map[item_id]
                 if flag == "brand":
@@ -875,10 +884,14 @@ def _split_tiers(candidates: list[Candidate]) -> list[dict[str, Any]]:
         chunk = ordered[i * size:(i + 1) * size]
         if not chunk:
             continue
+        # 必须转 float：price 从 pgvector 的 numeric 取出来是 Decimal，
+        # 直接塞进 SSE 帧会让 json.dumps 抛「Object of type Decimal is not
+        # JSON serializable」，结果是文案正常出、但它后面那帧 result 挂掉，
+        # 前端只看到「0 件商品」——排查起来极具迷惑性。
         tiers.append({
             "label": label,
-            "min_price": chunk[0].price,
-            "max_price": chunk[-1].price,
+            "min_price": float(chunk[0].price),
+            "max_price": float(chunk[-1].price),
             "count": len(chunk),
             "item_ids": [c.item_id for c in chunk],
         })
