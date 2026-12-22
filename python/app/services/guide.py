@@ -142,6 +142,10 @@ class GuideState(TypedDict, total=False):
 
     query: str
     parsed: dict[str, Any]
+    # 用户原话里的预算。relax 会把 parsed 里的值一轮轮抬高，
+    # 但跟用户复述条件时必须说原始的，不能替他改口。
+    original_budget_max: float | None
+    original_budget_min: float | None
     candidates: list[Candidate]
     # item_id → content（标题\n描述）。search 阶段取过一次，answer 阶段还要用
     texts: dict[int, str]
@@ -245,7 +249,14 @@ async def node_parse(state: GuideState) -> GuideState:
         },
     })
 
-    return {"parsed": parsed.model_dump()}
+    return {
+        "parsed": parsed.model_dump(),
+        # 记下用户原话里的预算。relax 会一轮轮把 parsed["budget_max"] 往上抬，
+        # 抬到 4320 之后 answer 再拿它去说「你的预算是 4320」就变成瞎说了。
+        # 原始值单独存一份，answer 只认这个。
+        "original_budget_max": parsed.budget_max,
+        "original_budget_min": parsed.budget_min,
+    }
 
 
 # ============================================================
@@ -841,6 +852,30 @@ def _split_tiers(candidates: list[Candidate]) -> list[dict[str, Any]]:
     return tiers
 
 
+def _conditions_for_answer(state: GuideState) -> dict[str, Any]:
+    """给 answer 用的条件快照。
+
+    parsed 在 relax 环节会被一轮轮改宽（预算 ×1.2 两次 + 第 2 轮丢掉 must_have）。
+    但文案里跟用户复述「你要求的是 XXX」时，必须说**他原话里的条件**，
+    说放宽后的值等于在替他改口。
+    """
+    parsed = dict(state.get("parsed") or {})
+    original = {
+        "budget_max": state.get("original_budget_max"),
+        "budget_min": state.get("original_budget_min"),
+    }
+    if original["budget_max"] is not None:
+        parsed["budget_max"] = original["budget_max"]
+    if original["budget_min"] is not None:
+        parsed["budget_min"] = original["budget_min"]
+
+    # 顺便告诉模型这次放宽过，免得它拿放宽后的候选说「都在你预算内」
+    if state.get("relax_count", 0) > 0:
+        parsed["_relaxed"] = True
+        parsed["_relaxed_budget_max"] = (state.get("parsed") or {}).get("budget_max")
+    return parsed
+
+
 async def node_answer(state: GuideState) -> GuideState:
     """生成推荐文案（流式）。"""
     query = state["query"]
@@ -895,7 +930,10 @@ async def node_answer(state: GuideState) -> GuideState:
 
     prompt = ANSWER_PROMPT.format(
         query=query,
-        conditions=json.dumps(parsed, ensure_ascii=False),
+        # 这里必须用「用户原话里的预算」，不能用 relax 之后被抬高过的值。
+        # 踩过一次：relax 两轮把 3000 抬到 4320，answer 照着实参念，
+        # 用户看到「解析出的预算上限是 4320，跟你说的 3000 对不上」——一脸问号。
+        conditions=json.dumps(_conditions_for_answer(state), ensure_ascii=False),
         result_block=result_block,
         nothing_hint=nothing_hint,
     )
@@ -974,6 +1012,8 @@ async def run_guide(
     init: GuideState = {
         "query": query,
         "parsed": {},
+        "original_budget_max": None,
+        "original_budget_min": None,
         "candidates": [],
         "texts": {},
         "clues": None,

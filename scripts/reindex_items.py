@@ -25,7 +25,7 @@ Step 19 发现 `item_vec` 的 price / status / category_id 全是 NULL，
 ## 用法
 
     cd python
-    .\.venv\Scripts\python.exe ..\scripts\reindex_items.py
+    .\\.venv\\Scripts\\python.exe ..\\scripts\\reindex_items.py
 
 需要 Python 服务已在 8000 跑着。
 """
