@@ -39,6 +39,7 @@ async def upsert_many(rows: list[tuple]) -> int:
 
 async def search_similar(vector: list[float], top_k: int, min_sim: float,
                          category_id: int | None = None,
+                         category_ids: list[int] | None = None,
                          require_price: bool = True) -> list[tuple]:
     """按向量相似度找同类商品，返回 (item_id, price, status, similarity)。
 
@@ -47,17 +48,39 @@ async def search_similar(vector: list[float], top_k: int, min_sim: float,
     第一级阈值用「距离 <= 1 - min_sim」而不是「相似度 >= min_sim」，
     是为了让 HNSW 索引真正生效——先算相似度再比较，索引就用不上了。
 
-    category_id 传 None 表示不按类目过滤；
-    传了类目就只在该类目内找，避免「相机」召回「相机包」这种跨类目噪声。
+    category_id  传 None 表示不按类目过滤；传单个类目就只在该类目内找。
+    category_ids 传列表时按 ANY 匹配，用来支持「数码」这种包含多个子类的父类目。
+                 两个参数同时给时 category_ids 优先。
 
     require_price 的分工（Step 19 加的）：
         True  ——参考价统计用（Step 15）。没有价格的数据对算分位数毫无用处，必须过滤。
         False ——智能找货用。没价格只是「展示时不好看」，不该因此搜不到商品。
                  实测踩过：item_vec 早期建的索引 price 全是 NULL，
                  找货的语义检索直接返回 0 条，功能整个哑掉。
+
+    ## 为什么后来加了 category_ids
+
+    用户搜「3000-4000 能 120 帧玩三角洲的手机」，parse 明确解析出 category=手机，
+    但检索压根没用它——只拿 keywords 做语义匹配。结果「120帧」「三角洲」
+    这两个词在游戏本描述里出现得最多，把手机全挤掉了，返回 4 台笔记本。
+    用户当场质疑：我要买手机你推电脑？
+
+    类目是**硬约束**不是参考：用户说手机，就只能给他手机。
     """
     max_distance = 1 - min_sim
     price_clause = "AND price IS NOT NULL AND price > 0" if require_price else ""
+
+    # 类目条件：列表优先，其次单值，都没有就不限
+    if category_ids:
+        cat_clause = "AND category_id = ANY(%s::bigint[])"
+        cat_arg: Any = list(category_ids)
+    elif category_id is not None:
+        cat_clause = "AND category_id = %s::bigint"
+        cat_arg = category_id
+    else:
+        cat_clause = ""
+        cat_arg = None
+
     async with db.pool.connection() as conn:
         cur = await conn.execute(
             f"""
@@ -67,12 +90,12 @@ async def search_similar(vector: list[float], top_k: int, min_sim: float,
                    1 - (embedding <=> %s::vector) AS similarity
             FROM item_vec
             WHERE embedding <=> %s::vector <= %s
-              AND (%s::bigint IS NULL OR category_id = %s::bigint)
+              {cat_clause}
               {price_clause}
             ORDER BY embedding <=> %s::vector
             LIMIT %s
             """,
-            (vector, vector, max_distance, category_id, category_id, vector, top_k),
+            (vector, vector, max_distance, *((cat_arg,) if cat_clause else ()), vector, top_k),
         )
         return await cur.fetchall()
 
@@ -104,7 +127,8 @@ async def get_contents(item_ids: list[int]) -> dict[int, str]:
     return {item_id: (content or "") for item_id, content in rows}
 
 
-async def search_by_text(terms: list[str], top_k: int = 10) -> list[tuple]:
+async def search_by_text(terms: list[str], top_k: int = 10,
+                         category_ids: list[int] | None = None) -> list[tuple]:
     """按关键词在 content 里做模糊匹配，返回 (item_id, price, status, 命中词)。
 
     Step 19 的三线检索用这个：
@@ -118,6 +142,9 @@ async def search_by_text(terms: list[str], top_k: int = 10) -> list[tuple]:
     为什么用 ILIKE 不用 LIKE：型号大小写经常不一致（Ampero / ampero / AMPERO）。
 
     返回第四项「命中词」是为了排序——被更多线索命中的商品应该排在前面。
+
+    category_ids：用户明确说了类目时传进来。线索检索同样要受类目约束，
+    否则用户要手机、线索里有个「笔记本」品牌词，就会把笔记本捞进来。
     """
     if not terms:
         return []
@@ -143,6 +170,13 @@ async def search_by_text(terms: list[str], top_k: int = 10) -> list[tuple]:
     where = " OR ".join(conditions)
     params.append(top_k)
 
+    cat_clause = ""
+    if category_ids:
+        cat_clause = "AND category_id = ANY(%s::bigint[])"
+        # 参数顺序：content 词 → 类目 → top_k。
+        # 上面已经把 top_k 追加过了，这里得插到它前面。
+        params.insert(len(params) - 1, list(category_ids))
+
     async with db.pool.connection() as conn:
         cur = await conn.execute(
             f"""
@@ -150,6 +184,7 @@ async def search_by_text(terms: list[str], top_k: int = 10) -> list[tuple]:
             FROM item_vec
             WHERE price IS NOT NULL
               AND price > 0
+              {cat_clause}
               AND ({where})
             ORDER BY item_id
             LIMIT %s

@@ -75,6 +75,106 @@ SPLIT_TWO_TIER_MAX = 5    # 4~5 件分两档，6 件以上分三档
 
 
 # ============================================================
+# 类目名 → category_id 映射
+# ============================================================
+#
+# ## 为什么需要这张表
+#
+# parse 节点让 LLM 把「我要买手机」解析成 category="手机"（给人看的字符串），
+# 但检索要的是 category_id（MySQL/PG 里的数字）。中间得有个转换。
+#
+# ## 为什么写死而不去查表
+#
+# Python 服务有硬约束：**不连业务库 MySQL**。类目树在 MySQL 的 category 表里，
+# 没法在运行时查。所以这里内置一份快照，跟后端 category 表的种子数据同步。
+# 类目是运营层面的东西，一年也改不了几次，写死是可接受的代价。
+# **改类目时记得同步这里**（搜 CATEGORY_IDS 就能找到）。
+#
+# ## 为什么要支持父类目展开
+#
+# 用户说「数码产品」时，手机、平板、笔记本、相机、耳机都该算。
+# 所以父类目映射成整棵子树，不是它自己一个 id。
+#
+# ## 为什么这件事很重要（踩过的坑）
+#
+# 用户搜「3000-4000 能 120 帧玩三角洲的手机」，parse 明明给了 category=手机，
+# 但检索压根没用它——只拿 keywords 做语义匹配。「120帧」「三角洲」这两个词
+# 在游戏本描述里出现得最多，于是 4 台笔记本把手机全挤掉了。
+# 用户当场问：我要买手机你推电脑？
+# 类目是**硬约束**，不是参考项。
+
+CATEGORY_IDS: dict[str, list[int]] = {
+    # 顶层
+    "数码": [2, 3, 4, 5, 6],
+    "家居": [11, 12, 13],
+    "服饰": [21, 22, 23],
+    "图书": [31, 32, 33],
+    "运动户外": [41, 42, 43],
+    # 数码子类
+    "手机": [2],
+    "平板": [3],
+    "笔记本": [4],
+    "电脑": [4],          # 口语里「电脑」基本都指笔记本
+    "相机": [5],
+    "耳机音响": [6],
+    "耳机": [6],
+    "音响": [6],
+    # 家居子类
+    "家具": [11],
+    "厨具": [12],
+    "家用电器": [13],
+    "家电": [13],
+    # 服饰子类
+    "服装": [21],
+    "衣服": [21],
+    "鞋靴": [22],
+    "鞋": [22],
+    "箱包": [23],
+    # 图书子类
+    "教材教辅": [31],
+    "教材": [31],
+    "小说文学": [32],
+    "小说": [32],
+    "漫画绘本": [33],
+    "漫画": [33],
+    # 运动户外子类
+    "健身器材": [41],
+    "健身": [41],
+    "球类": [42],
+    "骑行装备": [43],
+    "骑行": [43],
+}
+
+
+def _resolve_category(category: str) -> list[int]:
+    """把 parse 出来的类目名翻译成 category_id 列表。
+
+    匹配策略：先精确命中，再做包含匹配（「数码相机」→ 相机）。
+    都匹配不上返回空列表，表示不按类目过滤——
+    宁可放宽也不要因为类目翻译失败把结果全过滤光。
+    """
+    name = (category or "").strip()
+    if not name:
+        return []
+
+    if name in CATEGORY_IDS:
+        return CATEGORY_IDS[name]
+
+    # 后缀优先：中文类目名几乎总在词尾（「二手手机」「数码相机」「蓝牙耳机」）。
+    # 先做后缀匹配能解决「数码」和「相机」同为 2 字时的歧义——
+    # 「数码相机」以「相机」结尾，就该是相机，不是整个数码大类。
+    for key in sorted(CATEGORY_IDS, key=len, reverse=True):
+        if name.endswith(key):
+            return CATEGORY_IDS[key]
+
+    # 再退到包含匹配
+    for key in sorted(CATEGORY_IDS, key=len, reverse=True):
+        if key in name:
+            return CATEGORY_IDS[key]
+    return []
+
+
+# ============================================================
 # 数据结构
 # ============================================================
 
@@ -288,7 +388,7 @@ async def _judge(query: str, parsed: dict[str, Any], candidates: list[Candidate]
     return candidates
 
 
-def _item_search():
+def _item_search(category_ids: list[int] | None = None):
     """找货专用的向量检索函数。
 
     关键在 require_price=False：找货不该因为「这件商品没记价格」就搜不到它。
@@ -296,21 +396,33 @@ def _item_search():
 
     retrieval.recall 的签名是固定的 search(vector, k, min_sim)，
     这里用 partial 把额外参数钉死，就不必去改公共骨架。
+
+    category_ids 由调用方传：用户说了类目就必须按类目过滤（见 CATEGORY_IDS 注释）。
+    partial 是绑定时刻的值，所以每次调用都要重新 partial，不能缓存。
     """
+    if category_ids:
+        return functools.partial(item_dao.search_similar,
+                                 require_price=False, category_ids=category_ids)
     return functools.partial(item_dao.search_similar, require_price=False)
 
 
 async def _vector_recall(parsed: dict[str, Any]) -> list[Candidate]:
-    """第 1 步：语义检索（本地，不联网）。"""
+    """第 1 步：语义检索（本地，不联网）。
+
+    用户说了类目就在这里硬过滤。类目是约束不是参考——
+    「我要买手机」结果推笔记本，用户会直接认为这功能是坏的。
+    """
     query = " ".join(
         (parsed.get("keywords") or []) + (parsed.get("must_have") or [])
     ).strip()
     if not query:
         query = parsed.get("search_queries", [""])[0] if parsed.get("search_queries") else ""
 
+    cat_ids = _resolve_category(parsed.get("category") or "")
+
     rows = await retrieval.recall(
         query=query,
-        search=_item_search(),
+        search=_item_search(cat_ids),
         top_k=RECALL_TOP_K,
         min_sim=MIN_SIM,
         relative_ratio=0.6,
@@ -427,15 +539,43 @@ async def _clue_recall(
         parsed: 解析后的条件（判断新候选时要用）
     """
     # ① 特征语义
+    # 线索检索同样受类目约束：用户要手机，联网资料里蹦出「笔记本」相关品牌词时，
+    # 不能顺着这个词把笔记本捞进来。
+    cat_ids = _resolve_category(parsed.get("category") or "")
+    bmax = parsed.get("budget_max")
+    bmin = parsed.get("budget_min")
+
+    def _in_budget(p: Any) -> bool:
+        """线索检索的预算闸门。
+
+        踩过的坑：语义检索那一层是有预算过滤的，但线索这一层忘了加。
+        用户要「2000 左右的数码」，线索里蹦出个游戏本型号，
+        4000 的蛟龙照样被捞进候选池，最后出现在推荐里。用户看着莫名其妙：
+        我 2000 的预算你推 4000 的？
+        """
+        if p is None:
+            return True
+        try:
+            v = float(p)
+        except (TypeError, ValueError):
+            return True
+        if bmax and v > bmax:
+            return False
+        if bmin and v < bmin:
+            return False
+        return True
+
     feature_query = " ".join(clues.features[:5])
     if feature_query:
         try:
             frows = await retrieval.recall(
-                query=feature_query, search=_item_search(),
+                query=feature_query, search=_item_search(cat_ids),
                 top_k=CLUE_TOP_K, min_sim=MIN_SIM, relative_ratio=0.6,
             )
             for item_id, price, status, sim in frows:
                 if status and status != "ON_SALE":
+                    continue
+                if not _in_budget(price):
                     continue
                 if item_id not in candidate_map:
                     candidate_map[item_id] = Candidate(
@@ -451,8 +591,12 @@ async def _clue_recall(
 
     # ② 品牌系列 + ③ 具体型号（都在 item_vec.content 里模糊匹配）
     try:
-        brand_rows = await item_dao.search_by_text(clues.brands, top_k=CLUE_TOP_K) if clues.brands else []
-        model_rows = await item_dao.search_by_text(clues.models, top_k=CLUE_TOP_K) if clues.models else []
+        brand_rows = await item_dao.search_by_text(
+            clues.brands, top_k=CLUE_TOP_K, category_ids=cat_ids,
+        ) if clues.brands else []
+        model_rows = await item_dao.search_by_text(
+            clues.models, top_k=CLUE_TOP_K, category_ids=cat_ids,
+        ) if clues.models else []
     except Exception as exc:  # noqa: BLE001
         log.warning("线索文本检索失败：err=%s", exc)
         brand_rows, model_rows = [], []
@@ -460,6 +604,8 @@ async def _clue_recall(
     for rows, flag in ((brand_rows, "brand"), (model_rows, "model")):
         for item_id, price, status, hit_terms in rows:
             if status and status != "ON_SALE":
+                continue
+            if not _in_budget(price):
                 continue
             if item_id not in candidate_map:
                 candidate_map[item_id] = Candidate(
