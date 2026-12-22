@@ -396,6 +396,92 @@ def _reverse_queries(candidates: list[Candidate], texts: dict[int, str],
     return need
 
 
+async def _clue_recall(
+    clues: ExtractedClues,
+    candidate_map: dict[int, Candidate],
+    texts: dict[int, str],
+    query: str,
+    parsed: dict[str, Any],
+) -> None:
+    """第 3 步的后半段：拿线索去平台里捞商品，**就地扩充 candidate_map**。
+
+    三线并行地取并集：
+
+        ① 特征语义   features 拼成一句话做向量检索（如「卡农接口 XLR 平衡输出」）
+        ② 品牌系列   brands 在 item_vec.content 里模糊匹配
+        ③ 具体型号   models 同上
+
+    为什么三线都要：向量检索擅长「意思像」，但对具体型号名不敏感
+    （搜「MG-20」可能召回一堆效果器）；文本匹配正好补这个缺口，
+    但对同义说法无能为力。两者互补。
+
+    为什么不返回新 dict 而是就地改：Candidate 身上带 from_clue_* 标记和
+    hit_clues 命中词，这些要在去重合并时保留（同一件商品可能被三条线都命中，
+    命中词越多说明越相关）。返回新对象会把已有标记冲掉。
+
+    Args:
+        clues: LLM 从联网资料里提炼的检索线索
+        candidate_map: 当前候选池，函数会往里加新候选
+        texts: item_id → 标题+描述，新候选的文本也会补进来
+        query: 用户原话（兜底用）
+        parsed: 解析后的条件（判断新候选时要用）
+    """
+    # ① 特征语义
+    feature_query = " ".join(clues.features[:5])
+    if feature_query:
+        try:
+            frows = await retrieval.recall(
+                query=feature_query, search=_item_search(),
+                top_k=CLUE_TOP_K, min_sim=MIN_SIM, relative_ratio=0.6,
+            )
+            for item_id, price, status, sim in frows:
+                if status and status != "ON_SALE":
+                    continue
+                if item_id not in candidate_map:
+                    candidate_map[item_id] = Candidate(
+                        item_id=item_id,
+                        price=float(price) if price is not None else None,
+                        status=status,
+                        similarity=sim, from_clue_feature=True,
+                    )
+                else:
+                    candidate_map[item_id].from_clue_feature = True
+        except Exception as exc:  # noqa: BLE001
+            log.warning("特征语义检索失败：err=%s", exc)
+
+    # ② 品牌系列 + ③ 具体型号（都在 item_vec.content 里模糊匹配）
+    try:
+        brand_rows = await item_dao.search_by_text(clues.brands, top_k=CLUE_TOP_K) if clues.brands else []
+        model_rows = await item_dao.search_by_text(clues.models, top_k=CLUE_TOP_K) if clues.models else []
+    except Exception as exc:  # noqa: BLE001
+        log.warning("线索文本检索失败：err=%s", exc)
+        brand_rows, model_rows = [], []
+
+    for rows, flag in ((brand_rows, "brand"), (model_rows, "model")):
+        for item_id, price, status, hit_terms in rows:
+            if status and status != "ON_SALE":
+                continue
+            if item_id not in candidate_map:
+                candidate_map[item_id] = Candidate(
+                    item_id=item_id, price=float(price) if price is not None else None, status=status,
+                )
+            c = candidate_map[item_id]
+            if flag == "brand":
+                c.from_clue_brand = True
+            else:
+                c.from_clue_model = True
+            for t in hit_terms:
+                if t not in c.hit_clues:
+                    c.hit_clues.append(t)
+
+    # 新进来的候选还没做过 LLM 判断，补一轮
+    new_ones = [c for c in candidate_map.values() if not c.reason and c.item_id not in texts]
+    if new_ones:
+        new_texts = await _fetch_contents([c.item_id for c in new_ones])
+        texts.update(new_texts)
+        await _judge(query, parsed, new_ones, texts)
+
+
 async def node_search(state: GuideState) -> GuideState:
     """凑候选池：语义检索 → 判断 → 不够才联网 → 反向优先排序。"""
     parsed = state["parsed"]
@@ -510,59 +596,7 @@ async def node_search(state: GuideState) -> GuideState:
 
     # ---------- 三线检索（取并集） ----------
     if net_ok:
-
-        # ① 特征语义
-        feature_query = " ".join(clues.features[:5])
-        if feature_query:
-            try:
-                frows = await retrieval.recall(
-                    query=feature_query, search=_item_search(),
-                    top_k=CLUE_TOP_K, min_sim=MIN_SIM, relative_ratio=0.6,
-                )
-                for item_id, price, status, sim in frows:
-                    if status and status != "ON_SALE":
-                        continue
-                    if item_id not in candidate_map:
-                        candidate_map[item_id] = Candidate(
-                            item_id=item_id, price=float(price) if price is not None else None, status=status,
-                            similarity=sim, from_clue_feature=True,
-                        )
-                    else:
-                        candidate_map[item_id].from_clue_feature = True
-            except Exception as exc:  # noqa: BLE001
-                log.warning("特征语义检索失败：err=%s", exc)
-
-        # ② 品牌系列 + ③ 具体型号（都在 item_vec.content 里模糊匹配）
-        try:
-            brand_rows = await item_dao.search_by_text(clues.brands, top_k=CLUE_TOP_K) if clues.brands else []
-            model_rows = await item_dao.search_by_text(clues.models, top_k=CLUE_TOP_K) if clues.models else []
-        except Exception as exc:  # noqa: BLE001
-            log.warning("线索文本检索失败：err=%s", exc)
-            brand_rows, model_rows = [], []
-
-        for rows, flag in ((brand_rows, "brand"), (model_rows, "model")):
-            for item_id, price, status, hit_terms in rows:
-                if status and status != "ON_SALE":
-                    continue
-                if item_id not in candidate_map:
-                    candidate_map[item_id] = Candidate(
-                        item_id=item_id, price=float(price) if price is not None else None, status=status,
-                    )
-                c = candidate_map[item_id]
-                if flag == "brand":
-                    c.from_clue_brand = True
-                else:
-                    c.from_clue_model = True
-                for t in hit_terms:
-                    if t not in c.hit_clues:
-                        c.hit_clues.append(t)
-
-        # 新进来的候选还没做过 LLM 判断，补一轮
-        new_ones = [c for c in candidate_map.values() if not c.reason and c.item_id not in texts]
-        if new_ones:
-            new_texts = await _fetch_contents([c.item_id for c in new_ones])
-            texts.update(new_texts)
-            await _judge(query, parsed, new_ones, texts)
+        await _clue_recall(clues, candidate_map, texts, query, parsed)
 
     await _emit(state, {
         "stage": "search", "step": 3,
