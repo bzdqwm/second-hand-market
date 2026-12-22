@@ -93,16 +93,27 @@ def _pick_candidates(result: dict[str, Any]) -> list[Any]:
 def _match_note(cand: Any) -> str:
     """把 Python 的判断结果翻译成前端直接显示的说明。
 
-    为什么不让前端自己编：判定依据（描述原文 / 网上资料 / 压根没提）
+    为什么要分「描述明写」和「按配置推断」：这两种对用户的含义完全不同。
+    「描述写了能打」是卖家承诺；「按配置推断能打」是系统根据型号算的，
+    卖家没承诺。混成一句「已确认符合」，出了问题分不清该找谁说理。
+
+    为什么不让前端自己编：判定依据（描述原文 / 配置推断 / 压根没提）
     只有 Python 那边知道，前端拿不到这个信息，硬编只会编错。
     """
+    basis = (getattr(cand, "basis", "") or "unknown").lower()
+    reason = (getattr(cand, "reason", "") or "").strip()
+
     if getattr(cand, "confirmed", False):
-        reason = getattr(cand, "reason", "") or ""
-        return f"已确认符合：{reason}" if reason else "已确认符合"
+        if basis == "explicit":
+            return f"✓ 描述里写明了：{reason}" if reason else "✓ 描述里写明了符合"
+        if basis == "inferred":
+            return f"按配置判断：{reason}" if reason else "按配置判断可以"
+        return "✓ 符合"
+
     if getattr(cand, "insufficient", False):
-        return "⚠️ 描述未提及相关参数，无法判断"
-    reason = getattr(cand, "reason", "") or ""
-    return f"不符合：{reason}" if reason else "未确认"
+        return "⚠️ 描述没提相关参数，建议问卖家"
+
+    return f"不太符合：{reason}" if reason else "不太符合"
 
 
 @router.post("/guide")

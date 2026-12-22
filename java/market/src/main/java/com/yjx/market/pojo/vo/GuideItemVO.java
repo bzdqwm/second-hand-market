@@ -23,6 +23,12 @@ public class GuideItemVO {
 
     private BigDecimal price;
 
+    /**
+     * 封面缩略图的<b>签名 URL</b>（带时效），可以直接放进 {@code <img src>}。
+     * <p>
+     * 注意：不是数据库里的 object key。私有桶必须签名才能访问，
+     * 直接把 key 给前端会变成「当前域名/items/xxx.jpg」→ 404 → 破图。
+     */
     private String coverUrl;
 
     /** ON_SALE / SOLD / OFF_SALE… */

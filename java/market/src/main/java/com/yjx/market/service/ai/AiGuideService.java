@@ -3,6 +3,7 @@ package com.yjx.market.service.ai;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yjx.market.ai.AiGuideClient;
+import com.yjx.market.common.oss.ItemCoverResolver;
 import com.yjx.market.mapper.ItemMapper;
 import com.yjx.market.pojo.entity.Item;
 import com.yjx.market.pojo.vo.GuideItemVO;
@@ -36,13 +37,16 @@ public class AiGuideService {
 
     private final AiGuideClient aiGuideClient;
     private final ItemMapper itemMapper;
+    private final ItemCoverResolver coverResolver;
     private final ObjectMapper objectMapper;
 
     public AiGuideService(AiGuideClient aiGuideClient,
                           ItemMapper itemMapper,
+                          ItemCoverResolver coverResolver,
                           ObjectMapper objectMapper) {
         this.aiGuideClient = aiGuideClient;
         this.itemMapper = itemMapper;
+        this.coverResolver = coverResolver;
         this.objectMapper = objectMapper;
     }
 
@@ -164,7 +168,11 @@ public class AiGuideService {
             vo.setId(it.getId());
             vo.setTitle(it.getTitle());
             vo.setPrice(it.getPrice());
-            vo.setCoverUrl(it.getCoverUrl());
+            // 【必须走签名】item.cover_url 存的是 OSS object key（items/2026/…/x.jpg），
+            // 不是能直接塞进 <img src> 的地址。私有桶必须签名才可访问，
+            // 直接把 key 给前端，浏览器会当成相对路径去请求当前域名 → 404 → 破图。
+            // 踩过一次：找货卡片全是裂图，列表页却是好的（因为列表走了 resolver）。
+            vo.setCoverUrl(coverResolver.thumbUrl(it.getCoverUrl()));
             vo.setStatus(it.getStatus());
             vo.setSellerId(it.getSellerId());
             vo.setMatchNote(notes == null ? null : notes.get(id));

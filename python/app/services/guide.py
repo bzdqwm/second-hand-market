@@ -111,9 +111,11 @@ class Candidate:
     # LLM 判断结果
     matched: bool = False
     insufficient: bool = False    # 描述没写，判断不了
+    # 判断依据：explicit（描述明写）/ inferred（按型号配置推断）/ unknown
+    basis: str = "unknown"
     reason: str = ""
     evidence: str = ""
-    evidence_source: str = ""     # "描述" / "网上资料"
+    evidence_source: str = ""     # "描述" / "配置推断"
 
     @property
     def confirmed(self) -> bool:
@@ -264,22 +266,36 @@ async def node_parse(state: GuideState) -> GuideState:
 # ============================================================
 
 
-JUDGE_PROMPT = """你在帮用户筛选二手商品。只根据下面给出的商品描述做判断，不要脑补。
+JUDGE_PROMPT = """你在帮用户筛选二手商品。判断依据有两个来源：卖家写的描述，以及商品型号/配置对应的公开性能常识。
 
 用户的需求硬条件：{must_have}
 用户的需求关键词：{keywords}
 
-待判断的商品（编号 | 描述）：
+待判断的商品（编号 | 标题和描述）：
 {items}
 
-对每件商品判断：**描述里是否明确写了满足需求的信息**。
+对每件商品判断：**这件商品能不能满足用户的需求**，并说明依据种类。
 
-规则：
-- 描述里明确提到对应能力（哪怕是同义说法，如「卡农接口」和「XLR」）→ matched=true
-- 描述里**完全没提**相关参数 → matched=false, insufficient=true（这是「无法判断」，不是「不符合」）
-- 描述里明确写了**不满足**（如用户要独显、描述说「核显」）→ matched=false, insufficient=false
+判断分三种情况：
 
-**不许编造描述里没有的信息。**
+1. **explicit（描述明写）** —— 描述里明确提到对应能力（哪怕同义说法，如「卡农接口」和「XLR」）。
+   → matched=true, basis="explicit"，evidence 抄描述原文片段。
+
+2. **inferred（按配置推断）** —— 描述没直说，但写明了型号或关键配置，
+   而这个配置能不能满足需求是**公开的、众所周知的硬件常识**。
+   例如：用户要「能打英雄联盟」，商品写「R5-5500U，16G 内存」——
+   R5-5500U 的核显跑英雄联盟是公认没问题的，这属于合理推断，不是编造。
+   → matched=true, basis="inferred"，evidence 写清推断依据（「R5-5500U + 16G」）。
+   注意：只有**确实属于常识**时才用 inferred。冷门型号、说不准的，一律归到 unknown。
+
+3. **unknown（判断不了）** —— 型号、配置都没写，或者写了但不足以判断。
+   → matched=false, insufficient=true, basis="unknown"
+
+如果描述明确写了**不满足**（用户要独显、描述说「只有核显且型号很弱」）：
+   → matched=false, insufficient=false, basis="explicit"
+
+**绝对不许编造型号、配置或性能数据。**
+拿不准就归 unknown——说「判断不了」永远比说错强。
 必须为每件商品都输出一条结果，item_id 原样回填。"""
 
 
@@ -323,7 +339,12 @@ async def _judge(query: str, parsed: dict[str, Any], candidates: list[Candidate]
         c.insufficient = v.insufficient
         c.reason = v.reason
         c.evidence = v.evidence
-        c.evidence_source = "描述" if v.evidence else ""
+        # basis 决定卡片上的标注措辞：「描述明写」和「按配置推断」
+        # 对用户的含义完全不一样，不能混成一句「已确认符合」。
+        c.basis = (v.basis or "unknown").strip().lower()
+        c.evidence_source = "描述" if c.basis == "explicit" else (
+            "配置推断" if c.basis == "inferred" else ""
+        )
 
     return candidates
 
@@ -739,15 +760,23 @@ ANSWER_PROMPT = """你是二手交易平台的找货助手。根据筛选结果�
 
 1. **只根据给出的商品信息说**，不许编造商品细节（参数、成色、使用时长都不许编）。
 2. **不判断成色真假**，那是买卖双方和平台鉴定的事，不是你的职责。
-3. **不承诺性能**（「肯定能跑」「绝对没问题」这类话不许说）。
-4. 如果有商品「描述未提及」用户关心的参数，要**明确指出来**，让用户自己去问卖家。
+3. **不承诺性能**：可以说「按配置推断能跑」，不能说「肯定能跑」「绝对没问题」。
+4. 「描述没提相关参数」的商品要**明确指出来**让用户问卖家，但**不要因此否定它**——
+   描述写得少是卖家的事，不是商品不行。
 5. 分档推荐时按 💰 入门 / 中端 / 高端 说，每档说清楚「适合什么人」。
-6. 没找到合适商品时，直接说没找到，然后给建议（换个关键词 / 关注上新），
-   **不要硬凑**。
+6. **开头永远不要说「没找到」「抱歉」「无法」这类灭自己的话。**
+   有候选就说「找到 N 件」或「筛出 N 件」；一件都没有就说「这次没筛出对得上的」，
+   然后马上给可操作的建议（换关键词 / 放宽预算 / 关注上新）。
+   语气是「我帮你把范围缩到这儿了」，不是「我办不到」。
 7. 口语化，简短。别写「亲爱的用户」这种客服腔。
-8. **结尾必须是陈述句**。不许写「需要我再搜一轮吗」「要不要我帮你…」这种反问或征询——
-   用户要的是结果，不是被反问一句然后自己再打字。有建议就直接给完，句号收尾。
+8. **结尾必须是陈述句，而且不许暗示「下一步还能做什么」**。
+   禁止出现：「需要我再搜一轮吗」「要不要我帮你…」「我按这个再筛一轮」
+   「我可以再帮你找找」「告诉我更多条件我再筛」——这些都把球踢回给用户了。
+   有建议就直接给完，句号收尾。用户想再问会自己再问。
 9. 提到商品时**只用给出的标题**，不要自己脑补型号名。
+10. 如果某件商品的判断依据是「按配置推断」，要**说清楚是推断的**（比如
+    「R5-5500U 这个配置跑英雄联盟没问题，但建议到手自己验一下」），
+    别把推断说成卖家承诺。
 
 {nothing_hint}"""
 
@@ -798,11 +827,15 @@ def _build_result_block(
                 pass
 
         if c.confirmed:
-            tag = f"已确认符合：{c.reason or c.evidence}" if (c.reason or c.evidence) else "已确认符合"
+            detail = c.reason or c.evidence
+            if c.basis == "inferred":
+                tag = f"按配置推断可以：{detail}" if detail else "按配置推断可以"
+            else:
+                tag = f"描述里写明了：{detail}" if detail else "描述里写明了符合"
         elif c.insufficient:
-            tag = "⚠️ 描述未提及相关参数，无法判断"
+            tag = "⚠️ 描述没提相关参数"
         else:
-            tag = f"不符合：{c.reason}" if c.reason else "未确认"
+            tag = f"不太符合：{c.reason}" if c.reason else "不匹配"
 
         lines.append(f"{i}. {title} | {price_txt} | {tag}")
     return "\n".join(lines)
@@ -919,14 +952,28 @@ async def node_answer(state: GuideState) -> GuideState:
         result_block = f"【平台提示】{state['notice']}\n\n" + result_block
 
     if state.get("degraded") == "L1":
-        result_block += "\n\n【降级说明】联网资料不可用，以下判断只基于卖家描述，部分商品参数可能没查到。"
+        # 别再写「联网不可用」了：用户不知道也不关心你联没联网，
+        # 他只关心「判断靠不靠得住」。说清楚依据是什么就够了。
+        result_block += (
+            "\n\n【说明】这次没查到额外的参考资料，判断依据是商品型号和配置本身。"
+            "按配置推断的会标出来，描述没写的会提示去问卖家。"
+        )
 
     nothing_hint = ""
     if not confirmed:
-        nothing_hint = (
-            "现在没有确认符合的商品。请直接告诉用户没找到合适的，"
-            "并给出 2~3 条可操作的建议（换关键词、放宽预算、关注上新）。"
-        )
+        uncertain = [c for c in show if c.insufficient]
+        if uncertain:
+            nothing_hint = (
+                f"没有百分之百确认符合的，但有 {len(uncertain)} 件描述没写全相关参数。"
+                "**不要说「没找到」**——要说「找到这几件对得上的，只是卖家描述里没写清 XXX」，"
+                "把每件缺什么信息点出来，让用户去问卖家。这类仍然是有效线索，不是失败。"
+            )
+        else:
+            nothing_hint = (
+                "这次确实没筛出对得上的商品。**开头不要写「没找到」「抱歉」「无法」**，"
+                "用「这次没筛出对得上的」这种平铺说法，然后立刻给 2~3 条可操作的建议"
+                "（换关键词、放宽预算、关注上新）。语气是「帮你把范围看了」，不是「我办不到」。"
+            )
 
     prompt = ANSWER_PROMPT.format(
         query=query,

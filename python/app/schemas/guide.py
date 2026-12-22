@@ -71,11 +71,21 @@ class Verdict(BaseModel):
     reason: str = Field(default="", description="一句话说明为什么符合 / 不符合，给用户看")
     evidence: str = Field(
         default="",
-        description="依据来自哪里：卖家描述原文片段，或「网上资料」。信息不足时留空",
+        description="依据来自哪里：卖家描述原文片段，或推断所依据的配置/资料。信息不足时留空",
     )
     insufficient: bool = Field(
         default=False,
         description="描述里没写相关参数、无法判断时为 true。这类商品会标成「⚠️ 描述未提及」",
+    )
+    basis: str = Field(
+        default="unknown",
+        description=(
+            "判断依据的种类，只能是这三个值之一：\n"
+            "  explicit —— 卖家描述里明确写了（比如描述写了「能打英雄联盟」）；\n"
+            "  inferred —— 描述没直说，但商品写明了型号/配置，而该配置的公开性能"
+            "是众所周知的常识，可以合理推断（比如「R5-5500U + 16G」跑英雄联盟没问题）；\n"
+            "  unknown  —— 型号、配置都没写，或写了但不足以判断，这时不要猜。"
+        ),
     )
 
 

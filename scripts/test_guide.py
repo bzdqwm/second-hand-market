@@ -83,8 +83,13 @@ def run_guide(query: str, token: str) -> None:
                 print(f"[items] 共 {item_count} 件")
                 for it in items:
                     note = it.get("matchNote") or ""
+                    cover = it.get("coverUrl") or ""
+                    # 只显示是不是签名 URL，不把整条带 Signature 的地址刷出来
+                    cover_state = "签名URL✓" if "Signature=" in cover else (
+                        "空" if not cover else f"❌非签名:{cover[:40]}"
+                    )
                     print(f"        #{it.get('id')} {it.get('title')}  "
-                          f"¥{it.get('price')}  {note}")
+                          f"¥{it.get('price')}  [{cover_state}]  {note}")
             elif stage == "result":
                 ids = ",".join(str(x) for x in (data.get("item_ids") or []))
                 print(f"[result] item_ids=[{ids}] "
