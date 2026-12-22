@@ -1,4 +1,4 @@
-"""规则库：灌库（离线）+ 双路召回检索（在线）。
+﻿"""规则库：灌库（离线）+ 双路召回检索（在线）。
 
 分层和类目那边一致：
     schemas/rule.py  数据形状
@@ -20,7 +20,7 @@ from app.core.config import DATA_DIR
 from app.core.embedding import encode
 from app.dao import rule_dao
 from app.schemas.rule import RuleDoc, RuleHit, RuleSearchResult
-from app.services import retrieval
+from app.infra import retrieval
 
 log = logging.getLogger("market.rule")
 

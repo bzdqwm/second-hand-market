@@ -1,4 +1,4 @@
-"""参考价（Step 15 / P3）。
+﻿"""参考价（Step 15 / P3）。
 
 纯检索 + 统计，**不调大模型**：
     标题 → 向量 → 找语义相近的商品 → 取它们冗余在 item_vec 里的价格 → 算分位数
@@ -23,7 +23,7 @@ from functools import partial
 
 from app.dao import item_dao
 from app.schemas.price import PriceHit, PriceResponse
-from app.services import retrieval
+from app.infra import retrieval
 
 log = logging.getLogger("market.price")
 
