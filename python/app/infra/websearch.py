@@ -76,7 +76,7 @@ MIN_TOKEN_LEN = 2
 MIN_RELEVANCE = 0.5
 
 # ---- 冷却参数 ----
-FAIL_THRESHOLD = 3          # 连续失败几次开始冷却
+FAIL_THRESHOLD = 2          # 连续失败几次开始冷却（原 3，实测限流后没必要多打一轮）
 COOLDOWN_SECONDS = 180      # 冷却时长
 
 # ---- 缓存参数 ----
@@ -103,6 +103,10 @@ class SearchResult:
 
     ok=False 表示这次没拿到**可用**内容（超时/空/解析失败/被限流返回假结果），
     reason 里给人看的原因，调用方据此决定是否降级到 L1。
+
+    fatal 表示「这条挂了，后面的也别试了」：
+        超时、网络错误、被限流、冷却中 → 整个搜索源不可用，继续打只是白等。
+        没搜到结果、解析失败 → 可能只是这个词本身没内容，换条 query 还有戏。
     """
 
     ok: bool
@@ -112,6 +116,7 @@ class SearchResult:
     elapsed_ms: int = 0
     relevance: float = 0.0
     from_cache: bool = False
+    fatal: bool = False
 
     @property
     def text(self) -> str:
@@ -291,7 +296,7 @@ async def search(query: str, limit: int = DEFAULT_LIMIT) -> SearchResult:
     wait = _cooling_down()
     if wait > 0:
         return SearchResult(
-            ok=False, query=query,
+            ok=False, query=query, fatal=True,
             reason=f"搜索源冷却中，还需 {int(wait)} 秒",
         )
 
@@ -311,12 +316,13 @@ async def search(query: str, limit: int = DEFAULT_LIMIT) -> SearchResult:
         ms = int((time.monotonic() - started) * 1000)
         _record_fail()
         log.warning("联网搜索超时：query=%s 耗时=%s ms", query[:30], ms)
-        return SearchResult(ok=False, query=query, reason="搜索超时", elapsed_ms=ms)
+        return SearchResult(ok=False, query=query, fatal=True, reason="搜索超时", elapsed_ms=ms)
     except Exception as exc:  # noqa: BLE001 - 任何网络异常都不该冒泡
         ms = int((time.monotonic() - started) * 1000)
         _record_fail()
         log.warning("联网搜索失败：query=%s err=%s", query[:30], exc)
-        return SearchResult(ok=False, query=query, reason=f"搜索失败：{exc}", elapsed_ms=ms)
+        return SearchResult(ok=False, query=query, fatal=True,
+                            reason=f"搜索失败：{exc}", elapsed_ms=ms)
 
     try:
         hits = _parse_rss(xml_text, limit)
@@ -324,11 +330,13 @@ async def search(query: str, limit: int = DEFAULT_LIMIT) -> SearchResult:
         ms = int((time.monotonic() - started) * 1000)
         _record_fail()
         log.warning("联网搜索解析失败：query=%s err=%s", query[:30], exc)
+        # 解析失败不算致命：可能只是这一条 query 返回了奇怪的东西
         return SearchResult(ok=False, query=query, reason="结果解析失败", elapsed_ms=ms)
 
     ms = int((time.monotonic() - started) * 1000)
     if not hits:
         _record_fail()
+        # 没搜到也不致命：换条 query 可能就有了
         return SearchResult(ok=False, query=query, reason="没有搜到结果", elapsed_ms=ms)
 
     # ---- 相关性校验：识别「被限流返回假结果」 ----
@@ -339,8 +347,9 @@ async def search(query: str, limit: int = DEFAULT_LIMIT) -> SearchResult:
             "联网搜索结果不相关，判定被限流：query=%s 覆盖率=%.2f 首条=%s",
             query[:30], rel, hits[0].title[:40],
         )
+        # 限流是搜索源整体状态，不是这条 query 的问题，后面的别再试了
         return SearchResult(
-            ok=False, query=query, elapsed_ms=ms, relevance=rel,
+            ok=False, query=query, elapsed_ms=ms, relevance=rel, fatal=True,
             reason=f"结果与查询不相关（覆盖率 {rel:.0%}），疑似被限流",
         )
 
@@ -362,10 +371,24 @@ async def search_many(queries: list[str], limit_each: int = DEFAULT_LIMIT) -> li
 
     为什么串行不并发：Bing 对短时间内的批量请求限流更严，
     并发几条反而更容易被挡。查询词本来就只有 1~3 条，串行总耗时也能接受。
+
+    ## 为什么加了「致命失败就停」
+
+    以前不管成功失败，3 条 query 全打一遍。被限流的时候，3 条全是 200 OK
+    但内容不相关——每条都要等一次完整的 HTTP 往返（含 TLS 握手），
+    实测 0.7 秒一条，三条就是 2 秒多，而且拿回来的东西一句都用不上。
+
+    限流、超时、网络错误是**搜索源整体状态**，不是某条 query 的问题，
+    继续打后面几条纯属白等。只有「没搜到结果」「解析失败」这两种
+    可能只是这条 query 本身没内容，值得换下一条再试。
     """
     results: list[SearchResult] = []
     for q in queries:
-        results.append(await search(q, limit=limit_each))
+        r = await search(q, limit=limit_each)
+        results.append(r)
+        if r.fatal:
+            log.info("联网搜索致命失败，放弃剩余 %d 条查询", len(queries) - len(results))
+            break
     return results
 
 
