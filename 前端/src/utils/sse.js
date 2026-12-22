@@ -24,10 +24,12 @@ const EVENT_SEP = /\r?\n\r?\n/
  * @param {(logId: number) => void} handlers.onLogId  收到本次调用的 log 主键（采纳回写要用）
  * @param {(msg: string) => void}   handlers.onError  出错
  * @param {() => void}              handlers.onDone   收到 [DONE]，正常结束
+ * @param {(obj: object) => void}   handlers.onFrame  收到任意一帧（解析后的对象），
+ *                                                     Step 19 找货用它拿 stage/step/items
  * @param {AbortSignal}             handlers.signal   用于取消（用户关页面 / 重新点按钮）
  */
 export async function streamPost(url, body, handlers = {}) {
-  const { onDelta, onLogId, onError, onDone, signal } = handlers
+  const { onDelta, onLogId, onError, onDone, onFrame, signal } = handlers
 
   let resp
   try {
@@ -95,7 +97,14 @@ export async function streamPost(url, body, handlers = {}) {
     if (obj.error) {
       finished = true
       onError?.(obj.error)
-    } else if (obj.logId != null) {
+      return
+    }
+
+    // 通用回调先走：找货的 stage/step/items 都靠它。
+    // 放在具体分支前面，是因为一帧里可能既有 stage 又有别的东西
+    onFrame?.(obj)
+
+    if (obj.logId != null) {
       onLogId?.(obj.logId)
     } else if (obj.delta) {
       onDelta?.(obj.delta)

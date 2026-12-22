@@ -13,5 +13,7 @@ public enum AiCallType {
     /** 内容机审（Step 14 接入） */
     MODERATE,
     /** 文案优化（Step 16 接入，流式） */
-    DESCRIBE
+    DESCRIBE,
+    /** 智能找货（Step 19 接入，流式） */
+    GUIDE
 }

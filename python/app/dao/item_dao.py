@@ -38,7 +38,8 @@ async def upsert_many(rows: list[tuple]) -> int:
 
 
 async def search_similar(vector: list[float], top_k: int, min_sim: float,
-                         category_id: int | None = None) -> list[tuple]:
+                         category_id: int | None = None,
+                         require_price: bool = True) -> list[tuple]:
     """按向量相似度找同类商品，返回 (item_id, price, status, similarity)。
 
     签名跟 retrieval.py 的约定一致：search(vector, k, min_sim)，返回行最后一项是相似度。
@@ -48,20 +49,26 @@ async def search_similar(vector: list[float], top_k: int, min_sim: float,
 
     category_id 传 None 表示不按类目过滤；
     传了类目就只在该类目内找，避免「相机」召回「相机包」这种跨类目噪声。
+
+    require_price 的分工（Step 19 加的）：
+        True  ——参考价统计用（Step 15）。没有价格的数据对算分位数毫无用处，必须过滤。
+        False ——智能找货用。没价格只是「展示时不好看」，不该因此搜不到商品。
+                 实测踩过：item_vec 早期建的索引 price 全是 NULL，
+                 找货的语义检索直接返回 0 条，功能整个哑掉。
     """
     max_distance = 1 - min_sim
+    price_clause = "AND price IS NOT NULL AND price > 0" if require_price else ""
     async with db.pool.connection() as conn:
         cur = await conn.execute(
-            """
+            f"""
             SELECT item_id,
                    price,
                    status,
                    1 - (embedding <=> %s::vector) AS similarity
             FROM item_vec
-            WHERE price IS NOT NULL
-              AND price > 0
-              AND embedding <=> %s::vector <= %s
+            WHERE embedding <=> %s::vector <= %s
               AND (%s::bigint IS NULL OR category_id = %s::bigint)
+              {price_clause}
             ORDER BY embedding <=> %s::vector
             LIMIT %s
             """,
@@ -75,3 +82,86 @@ async def count() -> int:
     async with db.pool.connection() as conn:
         cur = await conn.execute("SELECT count(*) FROM item_vec")
         return (await cur.fetchone())[0]
+
+
+async def get_contents(item_ids: list[int]) -> dict[int, str]:
+    """批量取候选的文本内容（标题\\n描述），返回 item_id → content。
+
+    Step 19 用：LLM 判断「描述里有没有写这个参数」必须看到文本。
+    这份文本本来就在 item_vec 里（建索引时写进去的），
+    所以不用反过来查 MySQL，守住了「Python 不碰业务库」的约束。
+    """
+    if not item_ids:
+        return {}
+
+    async with db.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT item_id, content FROM item_vec WHERE item_id = ANY(%s)",
+            (list(item_ids),),
+        )
+        rows = await cur.fetchall()
+
+    return {item_id: (content or "") for item_id, content in rows}
+
+
+async def search_by_text(terms: list[str], top_k: int = 10) -> list[tuple]:
+    """按关键词在 content 里做模糊匹配，返回 (item_id, price, status, 命中词)。
+
+    Step 19 的三线检索用这个：
+        ② 品牌系列线索 → search_by_text(["Hotone", "Ampero", "NUX"])
+        ③ 具体型号线索 → search_by_text(["Ampero 一代", "MG-20"])
+
+    为什么能在 PG 里做：`item_vec.content` 存的就是「标题\\n描述」，
+    品牌和型号码都在里面。这样 Python 就不用反过来连 MySQL 查 title，
+    保住了「Python 不碰业务库」的约束。
+
+    为什么用 ILIKE 不用 LIKE：型号大小写经常不一致（Ampero / ampero / AMPERO）。
+
+    返回第四项「命中词」是为了排序——被更多线索命中的商品应该排在前面。
+    """
+    if not terms:
+        return []
+
+    # 去空、去重，保持原顺序
+    clean: list[str] = []
+    for t in terms:
+        t = (t or "").strip()
+        if t and t not in clean:
+            clean.append(t)
+    if not clean:
+        return []
+
+    # 每个词一个 OR 分支，参数化传值防注入。
+    # 词里的 % 和 _ 是 LIKE 的元字符，必须转义，否则搜「100%」会变成通配
+    conditions = []
+    params: list[str] = []
+    for t in clean:
+        escaped = t.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        conditions.append("content ILIKE %s ESCAPE '\\'")
+        params.append(f"%{escaped}%")
+
+    where = " OR ".join(conditions)
+    params.append(top_k)
+
+    async with db.pool.connection() as conn:
+        cur = await conn.execute(
+            f"""
+            SELECT item_id, price, status, content
+            FROM item_vec
+            WHERE price IS NOT NULL
+              AND price > 0
+              AND ({where})
+            ORDER BY item_id
+            LIMIT %s
+            """,
+            params,
+        )
+        rows = await cur.fetchall()
+
+    # 把「命中了哪几个词」算出来，供上层排序用
+    out = []
+    for item_id, price, status, content in rows:
+        body = content or ""
+        hit_terms = [t for t in clean if t.lower() in body.lower()]
+        out.append((item_id, price, status, hit_terms))
+    return out

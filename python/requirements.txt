@@ -61,3 +61,17 @@ langchain==1.5.2
 langchain-core==1.8.5
 langchain-openai==1.8.5
 openai==3.62.0
+
+# ---- 智能找货编排（Step 19 起用）----
+# 找货是一条带环的流程：parse → search → decide →（不够就）relax → search。
+# 自己写状态机也能跑，但「有几条线索」「放宽了几轮」这些状态要手动管，
+# LangGraph 的 StateGraph 直接支持条件边和环，省掉一堆 if/while 的胶水代码。
+langgraph==1.2.25
+langgraph-checkpoint==4.3.2
+
+# ---- HTTP 客户端（Step 19 联网搜索用）----
+# Python 3.12 自带的 urllib 用起来太绕（编码、超时、重定向都要手写），
+# 而且 Bing RSS 是纯 XML，要自己解析。httpx 一个 await 就拿到 bytes。
+# 注意：它其实是被 langchain-openai 间接带进来的，但直接 import 的包必须自己声明，
+# 否则哪天上游去掉这个依赖，服务会莫名其妙起不来。
+httpx==0.29.0

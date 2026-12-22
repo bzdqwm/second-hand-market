@@ -16,6 +16,7 @@ import { useRouter } from 'vue-router'
 import { getItemList } from '../api/item'
 import { getCategoryList } from '../api/category'
 import { toCascaderOptions } from '../utils/category'
+import GuidePanel from '../components/GuidePanel.vue'
 // 首屏轮播右侧的 3D 杂物图（透明底 PNG，Vite 会打包成带 hash 的静态资源）
 import bannerClutter from '../assets/banner-clutter.png'   // 闲置杂物
 import bannerDigital from '../assets/banner-digital.png'   // 数码三件套
@@ -31,6 +32,24 @@ const items = ref([])
 const total = ref(0)
 const keywordInput = ref('')
 const recommendRef = ref()
+
+// AI 找货面板开关
+//
+// 为什么是「点开才显示」而不是常驻：首页首屏已经有搜索框 + 类目 + 轮播，
+// 再塞一整个找货面板会挤掉商品曝光。做成可展开的，需要的人点开，
+// 不需要的人完全不受影响。
+const guideOpen = ref(false)
+const guideRef = ref()
+
+function toggleGuide() {
+  guideOpen.value = !guideOpen.value
+  if (guideOpen.value) {
+    // 展开后滚动到可见位置，否则在小屏上用户看不到已经展开了
+    setTimeout(() => {
+      document.querySelector('.guide-wrap')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 50)
+  }
+}
 
 // 轮播位：先占位，后补图
 // 补图时只加 image 字段，模板里 <img v-if="b.image"> 会接管
@@ -181,6 +200,19 @@ function fmtDate(s) {
             />
             <el-button class="search-btn" @click="onSearch">搜索</el-button>
           </div>
+        </div>
+
+        <!-- AI 找货入口：关键词搜不到的东西，一句话描述让 AI 帮你找 -->
+        <div class="guide-entry">
+          <button class="guide-toggle" :class="{ open: guideOpen }" @click="toggleGuide">
+            <span class="guide-spark">✨</span>
+            <span>说不清关键词？让 AI 帮你找</span>
+            <span class="guide-caret">{{ guideOpen ? '收起' : '试试' }}</span>
+          </button>
+        </div>
+
+        <div v-if="guideOpen" class="guide-wrap">
+          <GuidePanel ref="guideRef" />
         </div>
 
         <!-- 圆角面板：左类目 + 右轮播 -->
@@ -412,6 +444,59 @@ function fmtDate(s) {
 .search-btn:focus {
   background: var(--brand-hover) !important;
   color: var(--brand-text) !important;
+}
+
+/* ---------- AI 找货入口 ---------- */
+.guide-entry {
+  display: flex;
+  justify-content: center;
+  /* 负 margin 让入口紧贴搜索栏下方，别在两者之间留出一条空白 */
+  margin: -8px 0 var(--space-md);
+}
+
+.guide-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.82);
+  color: #a2410e;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, box-shadow 0.15s;
+}
+
+.guide-toggle:hover {
+  background: #fff;
+  box-shadow: 0 4px 14px rgba(180, 80, 30, 0.18);
+}
+
+.guide-toggle.open {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+
+.guide-spark {
+  font-size: 14px;
+}
+
+.guide-caret {
+  font-weight: 400;
+  opacity: 0.8;
+}
+
+.guide-wrap {
+  margin-bottom: var(--space-md);
+  animation: guideIn 0.18s ease-out;
+}
+
+@keyframes guideIn {
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: translateY(0); }
 }
 
 /* ================= 圆角面板 ================= */

@@ -58,6 +58,20 @@ public class SecurityConfig {
                 // 不创建 session：每个请求都靠 token 自带身份
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(reg -> reg
+                        // 【关键】放行 ASYNC / ERROR 分发类型。
+                        //
+                        // 为什么必须加：SSE（SseEmitter）结束时容器会做一次「异步二次分发」，
+                        // 请求会重新走一遍过滤器链。但 SecurityContextHolderFilter 默认
+                        // 不把 SecurityContext 传播到异步线程，到了这一步就变成「匿名请求」，
+                        // 于是本来已经登录过的请求被判成 403 —— 报错是
+                        // AuthorizationDeniedException，而且因为响应头已经发出去了，
+                        // 浏览器那边只看到「连接已关闭」，完全猜不到发生了鉴权问题。
+                        //
+                        // 放行安全吗：安全。ASYNC 只是同一个请求的后续阶段，
+                        // 原始请求进来时已经完整鉴权过一次了，这里不是新的入口。
+                        .dispatcherTypeMatchers(
+                                jakarta.servlet.DispatcherType.ASYNC,
+                                jakarta.servlet.DispatcherType.ERROR).permitAll()
                         // 浏览器跨域预检请求必须放行，否则前端所有跨域请求都会失败
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         // 登录注册：还没 token，必须公开

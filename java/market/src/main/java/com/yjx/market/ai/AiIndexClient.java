@@ -27,13 +27,22 @@ public class AiIndexClient {
 
     /**
      * 给单个商品建索引（幂等：Python 侧是 upsert，重复调没问题）。
+     *
+     * <p><b>price / status / categoryId 不是可选的装饰</b>：
+     * item_vec 里这三列一旦为 NULL，参考价统计（price IS NOT NULL 过滤）
+     * 和智能找货的预算过滤、价位分档就全部失效。所以只要拿得到就必须传。
      */
-    public void indexItem(Long itemId, String title, String description) {
+    public void indexItem(Long itemId, String title, String description,
+                          java.math.BigDecimal price, Long categoryId, String status) {
         // 用 HashMap 而不是 Map.of：Map.of 不允许 null 值，description 可能是 null
         Map<String, Object> item = new HashMap<>();
         item.put("itemId", itemId);
         item.put("title", title);
         item.put("description", description);
+        // price 用 double 传给 Python：Pydantic 那侧声明的就是 float
+        item.put("price", price == null ? null : price.doubleValue());
+        item.put("categoryId", categoryId);
+        item.put("status", status);
 
         Map<String, Object> body = new HashMap<>();
         body.put("mode", "one");

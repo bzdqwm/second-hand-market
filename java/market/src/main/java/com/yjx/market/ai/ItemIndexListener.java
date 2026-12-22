@@ -24,6 +24,10 @@ public class ItemIndexListener {
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onItemOnSale(ItemOnSaleEvent event) {
         log.info("上架事件已提交，开始建索引：itemId={}", event.itemId());
-        aiIndexClient.indexItem(event.itemId(), event.title(), event.description());
+        // 六个字段一个都不能少：price/status/categoryId 缺了，item_vec 那三列就是 NULL，
+        // 参考价统计和智能找货的预算过滤、价位分档会静默失效
+        aiIndexClient.indexItem(
+                event.itemId(), event.title(), event.description(),
+                event.price(), event.categoryId(), event.status());
     }
 }

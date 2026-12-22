@@ -173,9 +173,11 @@ public class AdminAuditService {
         auditRecordService.saveManual(itemId, operatorId, pass, dto.getReason());
 
         // 人工通过 = 商品上架，同样要建向量索引（Step 10）
+        // price/categoryId/status 必须一起带过去：item_vec 里的预算过滤和价位分档靠它们
         if (pass) {
             eventPublisher.publishEvent(
-                    new ItemOnSaleEvent(item.getId(), item.getTitle(), item.getDescription()));
+                    new ItemOnSaleEvent(item.getId(), item.getTitle(), item.getDescription(),
+                            item.getPrice(), item.getCategoryId(), item.getStatus()));
         }
 
         log.info("人工审核完成：itemId={}, operatorId={}, {} -> {}, result={}",

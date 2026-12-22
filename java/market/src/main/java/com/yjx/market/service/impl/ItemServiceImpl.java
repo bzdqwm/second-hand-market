@@ -114,8 +114,10 @@ public class ItemServiceImpl implements ItemService {
 
             // 上架了才需要建索引；发布事件而不是直接调 Python，
             // 由监听器在事务提交后执行，失败也不影响上架（Step 10）
+            // price/categoryId/status 必须一起带过去：item_vec 里的预算过滤和价位分档靠它们
             eventPublisher.publishEvent(
-                    new ItemOnSaleEvent(item.getId(), item.getTitle(), item.getDescription()));
+                    new ItemOnSaleEvent(item.getId(), item.getTitle(), item.getDescription(),
+                            item.getPrice(), item.getCategoryId(), item.getStatus()));
         }
 
         // ④ 留痕：机审结论无论结果如何都要写
