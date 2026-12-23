@@ -66,16 +66,34 @@ function onPageChange(p) {
 /**
  * 下架商品。
  * <p>
+ * 必须写下架理由——这句话会显示在卖家的商品详情页上，
+ * 让他知道自己的商品为什么没了、能不能改。不写的话他只会看到
+ * 「已下架」四个字，然后反复找客服问。
+ * <p>
  * 只有 canOffSale 的才能点（后端算的：商品还在 ON_SALE）。
  * 交易中的商品会走到这里被拦——因为订单在途，硬下架会让那笔订单卡死。
  */
 async function doOffSale(row) {
+  let reason = ''
   try {
-    await ElMessageBox.confirm(
-      `确定下架「${row.title}」？该商品的全部 ${row.reportCount} 条举报会一起标记为已处理。`,
-      '下架商品',
-      { type: 'warning', confirmButtonText: '确认下架', cancelButtonText: '取消' }
+    const { value } = await ElMessageBox.prompt(
+      `下架「${row.title}」后，该商品的 ${row.reportCount} 条举报会一起标记为已处理。\n` +
+      `下面这段话会直接显示给卖家，写清楚他哪里违规、需要怎么改。`,
+      '下架商品（必须填写理由）',
+      {
+        type: 'warning',
+        confirmButtonText: '确认下架',
+        cancelButtonText: '取消',
+        inputType: 'textarea',
+        inputPlaceholder: '例如：商品描述为「全新未拆封」，但举证图片显示有明显使用痕迹，与描述不符',
+        inputValidator: (v) => {
+          if (!v || !v.trim()) return '必须填写下架理由，卖家会看到这段说明'
+          if (v.trim().length > 500) return '不能超过 500 个字'
+          return true
+        }
+      }
     )
+    reason = value.trim()
   } catch {
     return // 用户取消
   }
@@ -85,7 +103,7 @@ async function doOffSale(row) {
     await handleReport({
       itemId: row.itemId,
       action: 'OFF_SALE',
-      result: '举报属实，商品已下架'
+      result: reason
     })
     ElMessage.success('已下架')
     await loadList()

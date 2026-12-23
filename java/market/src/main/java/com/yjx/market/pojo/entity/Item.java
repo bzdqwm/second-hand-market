@@ -44,6 +44,19 @@ public class Item {
     /** 状态：DRAFT / PENDING_AUDIT / ON_SALE / OFF_SALE / SOLD / REJECTED */
     private String status;
 
+    /**
+     * 被举报核实后强制下架的原因（Step 20），卖家在详情页能看到。
+     * <p>
+     * <b>为什么不直接读 report.handle_result</b>：那张表是历史流水，永远不会被清。
+     * 商品「被举报下架 → 卖家重新上架 → 又自己手动下架」之后，
+     * report 里那条 HANDLED 记录还在，详情页就会凭空冒出一句「因举报下架」——
+     * 但这次下架跟举报毫无关系。
+     * <p>
+     * 所以原因记在商品自己身上：举报下架时写入，<b>卖家重新上架时清空</b>，
+     * 生命周期和「这次下架」严格对齐。
+     */
+    private String offSaleReason;
+
     /** 机审风险等级：LOW / MEDIUM / HIGH */
     private String aiRisk;
 

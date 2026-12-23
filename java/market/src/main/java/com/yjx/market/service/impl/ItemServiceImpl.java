@@ -1,6 +1,7 @@
 package com.yjx.market.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yjx.market.common.exception.AiUnavailableException;
@@ -174,8 +175,21 @@ public class ItemServiceImpl implements ItemService {
         // 想直接上架会被拒 —— 那必须经过机审或人审
         ItemStatusMachine.assertCan(from, to, StatusActor.SELLER);
 
-        item.setStatus(to.getCode());
-        itemMapper.updateById(item);
+        // 用 UpdateWrapper 而不是 updateById：updateById 默认忽略 null 字段，
+        // 「把 off_sale_reason 清成 null」这种操作它做不到。
+        UpdateWrapper<Item> update = new UpdateWrapper<Item>()
+                .eq("id", itemId)
+                .set("status", to.getCode());
+
+        // 离开「已下架」就把下架原因清掉（Step 20）。
+        // 这条路径是卖家点「重新上架」→ PENDING_AUDIT，也是 OFF_SALE 唯一的出口。
+        // 不清的话：被举报下架 → 卖家重新上架 → 后来自己手动下架，
+        // 详情页会一直挂着上次那条举报原因，而这次下架跟举报无关。
+        if (from == ItemStatus.OFF_SALE) {
+            update.set("off_sale_reason", null);
+        }
+
+        itemMapper.update(null, update);
         log.info("商品状态变更：id={}, {} -> {}", itemId, from.getCode(), to.getCode());
     }
 
@@ -311,6 +325,16 @@ public class ItemServiceImpl implements ItemService {
         vo.setImages(images);
         vo.setSeller(seller);
         vo.setOwner(isOwner);
+
+        // ⑦ 被举报下架的原因：只告诉卖家本人
+        //    两个条件缺一不可：
+        //      isOwner  别人不该看到下架原因（可能牵涉举报人）
+        //      OFF_SALE 只有下架态才可能有原因
+        //    卖家自己手动下架的也是 OFF_SALE，但 off_sale_reason 是 null，
+        //    正好不显示——不会误报成「被举报下架」。
+        if (isOwner && ItemStatus.OFF_SALE.getCode().equals(item.getStatus())) {
+            vo.setOffSaleReason(item.getOffSaleReason());
+        }
 
         return vo;
     }

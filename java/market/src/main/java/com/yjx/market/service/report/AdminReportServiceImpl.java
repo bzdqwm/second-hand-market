@@ -147,6 +147,18 @@ public class AdminReportServiceImpl implements AdminReportService {
             throw new BusinessException(ResultCode.NOT_FOUND, "商品不存在");
         }
 
+        // 下架必须写理由：卖家要看到「为什么我的商品没了」，管理员自己事后也要追溯。
+        // 忽略可以不写（忽略不改变任何东西，写不写无所谓）。
+        // 这个校验放在最前面：还没动数据库就先拒掉，避免商品已经下架了才发现没理由。
+        String reason = dto.getResult() == null ? "" : dto.getResult().trim();
+        if (ACTION_OFF_SALE.equals(action) && reason.isEmpty()) {
+            throw new BusinessException(ResultCode.BAD_REQUEST,
+                    "下架商品时必须填写下架理由，卖家会在商品详情页看到");
+        }
+        if (reason.length() > 500) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "处置说明不能超过 500 字");
+        }
+
         String targetStatus;
         String defaultResult;
 
@@ -158,10 +170,12 @@ public class AdminReportServiceImpl implements AdminReportService {
             ItemStatusMachine.assertCan(from, ItemStatus.OFF_SALE, StatusActor.ADMIN);
 
             // 带 status='ON_SALE' 条件更新：防止检查完到更新之间商品恰好被人下单
+            // off_sale_reason 也在这里写：卖家详情页靠它显示「为什么被下架」
             int rows = itemMapper.update(null, new UpdateWrapper<Item>()
                     .eq("id", item.getId())
                     .eq("status", ItemStatus.ON_SALE.getCode())
                     .set("status", ItemStatus.OFF_SALE.getCode())
+                    .set("off_sale_reason", reason)
                     .setSql("version = version + 1"));
             if (rows == 0) {
                 throw new BusinessException(ResultCode.BAD_REQUEST,
@@ -178,8 +192,7 @@ public class AdminReportServiceImpl implements AdminReportService {
             log.info("举报处置-忽略：adminId={}, itemId={}", adminId, dto.getItemId());
         }
 
-        String result = (dto.getResult() == null || dto.getResult().isBlank())
-                ? defaultResult : dto.getResult().trim();
+        String result = reason.isEmpty() ? defaultResult : reason;
 
         int affected = reportMapper.handleByItemId(
                 dto.getItemId(), targetStatus, result, adminId, LocalDateTime.now());

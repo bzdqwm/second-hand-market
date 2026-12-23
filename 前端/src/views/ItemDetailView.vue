@@ -242,6 +242,17 @@ function fmtPrice(v) {
             <el-tag v-if="item.owner" size="small" type="warning">你的商品</el-tag>
           </div>
 
+          <!-- 被举报下架的原因（Step 20）：只有卖家本人能看到，后端也只填给他 -->
+          <div v-if="item.owner && item.offSaleReason" class="off-sale-box">
+            <div class="off-sale-head">
+              <span class="off-sale-title">这件商品因举报被下架</span>
+            </div>
+            <p class="off-sale-reason">{{ item.offSaleReason }}</p>
+            <p class="off-sale-tip">
+              修改描述或图片、确认没有违规后，可以点下面的「重新上架」重新提交审核。
+            </p>
+          </div>
+
           <!-- 卖家自己的操作：上下架（Step 7 的接口） -->
           <div v-if="canToggle" class="owner-bar">
             <el-button :loading="statusLoading" size="small" @click="toggleStatus">
@@ -424,6 +435,43 @@ function fmtPrice(v) {
   margin: 2px 0 0;
   font-size: 12px;
   color: var(--text-muted);
+}
+
+/* 被举报下架的提示：只有卖家看得到，用警示色，别让它看起来像普通提示 */
+.off-sale-box {
+  margin-top: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  background: #fef0f0;
+  border: 1px solid #fde2e2;
+  border-left: 3px solid #f56c6c;
+  border-radius: var(--radius-sm);
+}
+
+.off-sale-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.off-sale-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #c45656;
+}
+
+.off-sale-reason {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #8a3f3f;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.off-sale-tip {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #b07b7b;
 }
 
 .owner-bar {
