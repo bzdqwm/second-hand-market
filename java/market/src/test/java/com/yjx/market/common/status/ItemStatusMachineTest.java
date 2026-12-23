@@ -40,6 +40,32 @@ class ItemStatusMachineTest {
         assertTrue(ItemStatusMachine.can(ItemStatus.PENDING_AUDIT, ItemStatus.REJECTED, StatusActor.ADMIN));
     }
 
+    // ---------- Step 20：举报处置 ----------
+
+    @Test
+    @DisplayName("管理员可以因举报强制下架在售商品")
+    void adminCanOffSaleByReport() {
+        assertTrue(ItemStatusMachine.can(ItemStatus.ON_SALE, ItemStatus.OFF_SALE, StatusActor.ADMIN));
+    }
+
+    @Test
+    @DisplayName("管理员不能下架交易中的商品（订单在途）")
+    void adminCannotOffSaleLocked() {
+        // LOCKED 期间订单要么 markSold 要么 releaseLock，两条路都要求商品还在 LOCKED。
+        // 允许管理员插一脚改成 OFF_SALE，那笔订单就会卡死。
+        assertFalse(ItemStatusMachine.can(ItemStatus.LOCKED, ItemStatus.OFF_SALE, StatusActor.ADMIN));
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> ItemStatusMachine.assertCan(ItemStatus.LOCKED, ItemStatus.OFF_SALE, StatusActor.ADMIN));
+        assertEquals("商品不能从「交易中」变成「已下架」", e.getMessage());
+    }
+
+    @Test
+    @DisplayName("管理员不能把下架商品直接改成在售（必须重新审核）")
+    void adminCannotPutOffSaleBackDirectly() {
+        assertFalse(ItemStatusMachine.can(ItemStatus.OFF_SALE, ItemStatus.ON_SALE, StatusActor.ADMIN));
+    }
+
     @Test
     @DisplayName("被驳回的商品，卖家可以重新提交")
     void rejectedCanResubmit() {

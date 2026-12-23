@@ -32,6 +32,8 @@ public class SecurityConfig {
 
     private final JwtUtil jwtUtil;
     private final ObjectMapper objectMapper;
+    /** Step 20：封禁检查。过滤器里要查用户状态，所以得注入进来 */
+    private final UserGuard userGuard;
 
     @Value("${jwt.header}")
     private String headerName;
@@ -48,7 +50,7 @@ public class SecurityConfig {
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
 
         JwtAuthenticationFilter jwtFilter =
-                new JwtAuthenticationFilter(jwtUtil, headerName, prefix);
+                new JwtAuthenticationFilter(jwtUtil, headerName, prefix, userGuard);
 
         http
                 .cors(Customizer.withDefaults())

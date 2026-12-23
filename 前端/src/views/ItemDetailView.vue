@@ -8,6 +8,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getItemDetail, changeItemStatus } from '../api/item'
+import { submitReport } from '../api/report'
 import { getUser } from '../utils/token'
 import ChatDrawer from '../components/ChatDrawer.vue'
 
@@ -23,6 +24,25 @@ const item = ref(null)
 const loading = ref(false)
 const failed = ref('')
 const statusLoading = ref(false)
+
+// ---------- 举报（Step 20） ----------
+const reportVisible = ref(false)
+const reportSubmitting = ref(false)
+const reportForm = ref({ reason: '', extra: '' })
+
+/**
+ * 预置举报理由。
+ * <p>
+ * 为什么不让用户自己写：二手交易里绝大多数举报就这几类，
+ * 给选项能让管理员一眼分类，也避免有人只写「骗子」两个字什么都没说。
+ * 「其他」留着兜底，但要求补一句说明（见 submitReportForm 的校验）。
+ */
+const REPORT_REASONS = [
+  '描述与实际不符',
+  '疑似假冒伪劣',
+  '违禁品或违规内容',
+  '其他'
+]
 
 const STATUS_TEXT = {
   ON_SALE: '在售',
@@ -47,7 +67,64 @@ const canToggle = computed(
 // owner 是后端算好的（当前查看者是不是卖家本人），比前端比对 id 可靠。
 const canBuy = computed(() => item.value?.status === 'ON_SALE' && !item.value?.owner)
 
+/**
+ * 能不能举报。
+ * <p>
+ * 不能举报自己的商品。状态上只要不是「已下架 / 审核中 / 驳回 / 草稿」都允许——
+ * 交易中和已售出的商品恰恰最可能货不对板，得让买家能报。
+ * 后端有同样的校验，这里只是不显示按钮。
+ */
+const canReport = computed(() => {
+  if (!item.value || item.value.owner) return false
+  return ['ON_SALE', 'LOCKED', 'SOLD'].includes(item.value.status)
+})
+
 onMounted(load)
+
+/**
+ * 打开举报弹窗。
+ * <p>
+ * 未登录先去登录：举报要留记录，不知道是谁报的没法处理，
+ * 也没法做「同一人 3 天内只记一次」的去重。
+ */
+function handleReport() {
+  if (!user.value) {
+    ElMessage.info('登录后才能举报')
+    router.push({ path: '/login', query: { redirect: route.fullPath } })
+    return
+  }
+  reportForm.value = { reason: '', extra: '' }
+  reportVisible.value = true
+}
+
+/**
+ * 提交举报。
+ * <p>
+ * 后端做了 3 天幂等，所以这里不用管「是不是重复举报」——
+ * 重复提交也是「举报已提交」，用户看不出区别（这是设计的一部分）。
+ */
+async function submitReportForm() {
+  if (!reportForm.value.reason) {
+    ElMessage.warning('请选择举报理由')
+    return
+  }
+  const extra = reportForm.value.extra.trim()
+  // 选「其他」必须写清楚，否则管理员看到「其他」两个字没法判断
+  if (reportForm.value.reason === '其他' && !extra) {
+    ElMessage.warning('选「其他」时请补充说明')
+    return
+  }
+
+  reportSubmitting.value = true
+  try {
+    const reason = extra ? `${reportForm.value.reason}：${extra}` : reportForm.value.reason
+    await submitReport({ itemId: item.value.id, reason })
+    ElMessage.success('举报已提交，我们会尽快处理')
+    reportVisible.value = false
+  } finally {
+    reportSubmitting.value = false
+  }
+}
 
 async function load() {
   loading.value = true
@@ -195,8 +272,43 @@ function fmtPrice(v) {
           </div>
           <p v-if="item.owner" class="actions-hint">这是你发布的商品，不能购买自己的商品</p>
           <p v-else class="actions-hint">有任何疑问可以直接联系卖家，别脱离平台私下交易</p>
+
+          <!-- 举报入口（Step 20）：不显眼地放在角落。
+               给的是「遇到问题时的出口」，不是主推操作 -->
+          <div v-if="canReport" class="report-bar">
+            <el-button link type="info" size="small" @click="handleReport">
+              举报这件商品
+            </el-button>
+          </div>
         </div>
       </div>
+
+      <!-- 举报弹窗 -->
+      <el-dialog v-model="reportVisible" title="举报商品" width="480px">
+        <el-form label-position="top">
+          <el-form-item label="举报理由" required>
+            <el-radio-group v-model="reportForm.reason" class="report-radios">
+              <el-radio v-for="r in REPORT_REASONS" :key="r" :value="r">{{ r }}</el-radio>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item :label="reportForm.reason === '其他' ? '补充说明（必填）' : '补充说明（选填）'">
+            <el-input
+              v-model="reportForm.extra"
+              type="textarea"
+              :rows="3"
+              maxlength="200"
+              show-word-limit
+              placeholder="说清楚问题，管理员处理起来更快"
+            />
+          </el-form-item>
+        </el-form>
+        <template #footer>
+          <el-button @click="reportVisible = false">取消</el-button>
+          <el-button type="primary" :loading="reportSubmitting" @click="submitReportForm">
+            提交举报
+          </el-button>
+        </template>
+      </el-dialog>
 
       <!-- 聊天抽屉：点「联系卖家」打开 -->
       <ChatDrawer
@@ -341,6 +453,20 @@ function fmtPrice(v) {
   margin: var(--space-xs) 0 0;
   font-size: 12px;
   color: var(--text-faint);
+}
+
+/* 举报入口：靠右、小字，不抢主操作的位置 */
+.report-bar {
+  margin-top: var(--space-sm);
+  text-align: right;
+}
+
+/* 举报理由竖着排，默认横排会挤成两行很难读 */
+.report-radios {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
 }
 
 

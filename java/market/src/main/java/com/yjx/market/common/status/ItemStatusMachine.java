@@ -41,6 +41,14 @@ public final class ItemStatusMachine {
         Map<ItemStatus, Set<ItemStatus>> admin = new EnumMap<>(ItemStatus.class);
         admin.put(ItemStatus.PENDING_AUDIT,
                 EnumSet.of(ItemStatus.ON_SALE, ItemStatus.REJECTED));
+        // 举报核实后强制下架（Step 20）。
+        //
+        // 为什么只给 ON_SALE 这个入口：举报能被处置的前提是商品还挂在货架上。
+        // **LOCKED 故意不给**——订单在途，硬把商品改成 OFF_SALE 会和
+        // OrderService 的状态流转打架（那笔订单之后要么 markSold 要么 releaseLock，
+        // 两条路都要求商品还在 LOCKED）。这类举报只能「忽略」，
+        // 等订单走完（COMPLETED 变 SOLD / CANCELLED 变回 ON_SALE）再处理。
+        admin.put(ItemStatus.ON_SALE, EnumSet.of(ItemStatus.OFF_SALE));
         table.put(StatusActor.ADMIN, admin);
 
         // ---------- 系统 ----------

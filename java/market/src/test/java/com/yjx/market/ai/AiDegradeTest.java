@@ -48,8 +48,11 @@ class AiDegradeTest {
 
     @Test
     void indexingDoesNotThrowWhenPythonDown() {
+        // Step 19 给 indexItem 加了 price / categoryId / status 三个参数
+        // （向量库要按这些字段做预算和类目过滤），测试这里跟着补齐
         assertDoesNotThrow(
-                () -> aiIndexClient.indexItem(999999L, "测试商品", "测试描述"),
+                () -> aiIndexClient.indexItem(999999L, "测试商品", "测试描述",
+                        new java.math.BigDecimal("100.00"), 2L, "ON_SALE"),
                 "建索引失败不能把上架流程搞挂");
     }
 

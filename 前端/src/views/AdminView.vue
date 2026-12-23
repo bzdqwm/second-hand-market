@@ -10,10 +10,20 @@
 //   GET /api/admin/audit/list   待审列表
 //   GET /api/admin/audit/{id}   商品图文 + 最近一次机审记录
 //   PUT /api/admin/audit/{id}   处置（PASS 通过 / REJECT 驳回）
+//
+// Step 20 起这个页面变成「管理后台」的容器，顶部加了三个 Tab：
+//   内容审核（本文件原有内容） / 举报处理 / 用户管理
+// 后两块拆成独立组件（views/admin/ 下），用 v-if 挂载——
+// 不选中的 Tab 不渲染，也就不会一进后台就把三个接口全请求一遍。
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getAuditList, getAuditDetail, handleAudit } from '../api/audit'
 import { riskLabel, riskType, statusLabel, statusType } from '../utils/itemStatus'
+import AdminReportView from './admin/AdminReportView.vue'
+import AdminUsersView from './admin/AdminUsersView.vue'
+
+/** 当前 Tab：audit 内容审核 / report 举报处理 / users 用户管理 */
+const activeTab = ref('audit')
 
 const rows = ref([])          // 待审队列
 const total = ref(0)
@@ -124,6 +134,17 @@ onMounted(loadList)
 
 <template>
   <div class="audit-page">
+    <!-- Step 20：三个功能共用 /admin 一个路由，用 Tab 切。
+         为什么不拆子路由：现有审核台已经 599 行，再拆 AdminLayout + 改路由
+         要多花半天，而 Tab 一小时能改完且不影响已有逻辑。 -->
+    <el-tabs v-model="activeTab" class="admin-tabs">
+      <el-tab-pane label="内容审核" name="audit" />
+      <el-tab-pane label="举报处理" name="report" />
+      <el-tab-pane label="用户管理" name="users" />
+    </el-tabs>
+
+    <!-- ---------- Tab 1：内容审核（原有三栏） ---------- -->
+    <div v-show="activeTab === 'audit'">
     <div class="audit-head">
       <h1>审核台</h1>
       <span class="count">待审核 {{ total }} 件</span>
@@ -273,6 +294,13 @@ onMounted(loadList)
         </p>
       </aside>
     </div>
+    </div>
+
+    <!-- ---------- Tab 2：举报处理 ---------- -->
+    <AdminReportView v-if="activeTab === 'report'" />
+
+    <!-- ---------- Tab 3：用户管理 ---------- -->
+    <AdminUsersView v-if="activeTab === 'users'" />
   </div>
 </template>
 
@@ -280,6 +308,15 @@ onMounted(loadList)
 .audit-page {
   max-width: 1280px;
   margin: 0 auto;
+}
+
+/* Tab 栏：贴在页面顶部，下边留一点空隙和内容区分开 */
+.admin-tabs {
+  margin-bottom: var(--space-md);
+}
+
+.admin-tabs :deep(.el-tabs__header) {
+  margin-bottom: 0;
 }
 
 .audit-head {

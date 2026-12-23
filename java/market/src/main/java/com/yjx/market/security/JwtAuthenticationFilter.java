@@ -20,6 +20,11 @@ import java.util.List;
 /**
  * JWT 认证过滤器：从请求头取 token，验签通过就把身份放进 SecurityContext。
  * 注意：不加 @Component，由 SecurityConfig 手动 new，避免被 Spring Boot 重复注册。
+ * <p>
+ * <b>Step 20 加了一道用户状态检查</b>：验签通过不代表这个人现在还能用——
+ * 他可能已经被封禁，但手里那个 token 还没过期（有效期 7 天）。
+ * 所以放身份进 SecurityContext 之前，先问 {@link UserGuard} 一句。
+ * 不合格就不放身份，后续需要登录的接口会由 Security 判成 401。
  */
 @Slf4j
 @RequiredArgsConstructor
@@ -28,7 +33,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final JwtUtil jwtUtil;
     private final String headerName;
     private final String prefix;
-
+    private final UserGuard userGuard;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request,
@@ -44,20 +49,35 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
             if (claims != null) {
                 Long userId = jwtUtil.getUserId(claims);
-                String role = jwtUtil.getRole(claims);
 
-                UsernamePasswordAuthenticationToken authentication =
-                        new UsernamePasswordAuthenticationToken(
-                                userId,                                        // principal
-                                null,                                          // credentials
-                                List.of(new SimpleGrantedAuthority("ROLE_" + role)));
-                authentication.setDetails(
-                        new WebAuthenticationDetailsSource().buildDetails(request));
+                // 【Step 20】封禁检查。
+                //
+                // 为什么必须在这里查：JWT 无状态，封禁动作没办法让已签发的 token 失效。
+                // 不加这一步，一个被封禁的人只要页面不关，还能用旧 token 继续发布、
+                // 下单、改资料，最长持续 7 天（jwt.expire = 604800000）。
+                //
+                // 不放身份 = 这个请求被当成游客。请求本身仍然放行，
+                // 是否需要登录交给 authorizeHttpRequests 的规则去判——
+                // 公开接口（看商品列表）不受影响，需要登录的一律 401。
+                if (userGuard.isActive(userId)) {
+                    String role = jwtUtil.getRole(claims);
 
-                // 放进本次请求的"身份盒子"
-                SecurityContextHolder.getContext().setAuthentication(authentication);
+                    UsernamePasswordAuthenticationToken authentication =
+                            new UsernamePasswordAuthenticationToken(
+                                    userId,                                        // principal
+                                    null,                                          // credentials
+                                    List.of(new SimpleGrantedAuthority("ROLE_" + role)));
+                    authentication.setDetails(
+                            new WebAuthenticationDetailsSource().buildDetails(request));
 
-                log.debug("JWT 认证通过：userId={}, role={}", userId, role);
+                    // 放进本次请求的"身份盒子"
+                    SecurityContextHolder.getContext().setAuthentication(authentication);
+
+                    log.debug("JWT 认证通过：userId={}, role={}", userId, role);
+                } else {
+                    log.info("JWT 验签通过但账号已封禁，按游客处理：userId={}, path={}",
+                            userId, request.getRequestURI());
+                }
             }
         }
 

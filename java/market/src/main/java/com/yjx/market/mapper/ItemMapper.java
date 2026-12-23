@@ -72,4 +72,26 @@ public interface ItemMapper extends BaseMapper<Item> {
                AND status = 'LOCKED'
             """)
     int releaseLock(@Param("id") Long id);
+
+    /**
+     * 封禁用户时，把他名下所有在售商品批量下架（Step 20）。
+     * <p>
+     * <b>为什么只处理 ON_SALE</b>：{@code LOCKED}（订单在途）不能动 ——
+     * 那笔订单之后要么 {@link #markSold} 要么 {@link #releaseLock}，
+     * 两条路都要求商品还在 LOCKED，提前改成 OFF_SALE 会让订单卡死。
+     * 等其他状态（PENDING_AUDIT / DRAFT / SOLD / REJECTED）本来就不挂在货架上。
+     * <p>
+     * <b>为什么不记原状态</b>：解封后不让商品自动恢复，卖家要自己重新提交审核。
+     * 既然没人会去读「原状态」，就不加那个字段了。
+     *
+     * @return 下架了多少件
+     */
+    @Update("""
+            UPDATE item
+               SET status = 'OFF_SALE',
+                   version = version + 1
+             WHERE seller_id = #{sellerId}
+               AND status = 'ON_SALE'
+            """)
+    int markOffSaleBySeller(@Param("sellerId") Long sellerId);
 }
